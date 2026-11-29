@@ -84,13 +84,16 @@ import type { VectorSearchParams } from '@rushdb/javascript-sdk'
 import { semanticSearch } from './tools/semanticSearch.js'
 import { smartSearch } from './tools/smartSearch.js'
 import { getSchema } from './tools/getSchema.js'
-import { getSchemaMarkdown } from './tools/getSchemaMarkdown.js'
+import { getSchemaMarkdown, schemaMarkdownText } from './tools/getSchemaMarkdown.js'
 import SYSTEM_PROMPT from './systemPrompt.js'
 import { getSearchQuerySpec } from './tools/getSearchQuerySpec.js'
-import { isDirectMode, requestContext, RequestContext } from './util/db.js'
+import { checkDirectEngine, isDirectMode, requestContext, RequestContext } from './util/db.js'
 import { describeKnownError, formatCatalogWarnings, type CatalogCheckMode } from './util/catalog.js'
 import { fetchApiKeyScopes, resolveRequestContext, makeMcpAuthError } from './util/auth.js'
 import { registerWellKnownRoutes } from './util/wellKnown.js'
+
+// Replaced with the package version by the production build (esbuild define).
+const PACKAGE_VERSION = process.env.RUSHDB_MCP_VERSION ?? 'dev'
 
 type TextContent = {
   type: string
@@ -150,7 +153,7 @@ function createMcpServer(): Server {
   const server = new Server(
     {
       name: 'rushdb-mcp-server',
-      version: '1.0.0'
+      version: PACKAGE_VERSION
     },
     {
       // `instructions` is sent in the MCP initialize response.
@@ -244,8 +247,8 @@ function createMcpServer(): Server {
               labels: args.labels as string[] | undefined,
               force: args.force as boolean | undefined
             })
-            const markdown = md ?? ''
-            return toolResult({ markdown }, markdown || 'No schema data found.')
+            const markdown = schemaMarkdownText(md, args.labels as string[] | undefined)
+            return toolResult({ markdown }, markdown)
           }
 
           case 'getSchema': {
@@ -436,7 +439,9 @@ function createMcpServer(): Server {
             })
             return toolResult(
               bulkCreateResult,
-              `${bulkCreateResult.message}\nIDs: ${bulkCreateResult.ids.join(', ')}`
+              bulkCreateResult.ids.length ?
+                `${bulkCreateResult.message}\nIDs: ${bulkCreateResult.ids.join(', ')}`
+              : bulkCreateResult.message
             )
 
           case 'bulkDeleteRecords':
@@ -468,7 +473,7 @@ function createMcpServer(): Server {
             return toolResult({ prompt: getActiveSystemPrompt() }, getActiveSystemPrompt())
 
           case 'getSearchQuerySpec': {
-            const spec = await getSearchQuerySpec()
+            const spec = await getSearchQuerySpec({ section: args.section as string | number | undefined })
             return toolResult(spec, spec.spec)
           }
 
@@ -944,6 +949,39 @@ function createMcpServer(): Server {
 
 // ─── Launch ───────────────────────────────────────────────────────────────────
 
+const HELP = `rushdb-mcp ${PACKAGE_VERSION}: MCP server for RushDB
+
+Usage: npx -y @rushdb/mcp-server [--help | --version]
+
+Runs an MCP server on stdio. Configure it with environment variables:
+
+RushDB Cloud or a self-hosted RushDB platform
+  RUSHDB_API_KEY        API key (required)
+  RUSHDB_API_URL        API base URL (default https://api.rushdb.com/api/v1)
+
+A standalone RushDB engine
+  RUSHDB_MODE=direct
+  RUSHDB_ENGINE_URL     engine base URL, for example http://127.0.0.1:3000
+  RUSHDB_ENGINE_TOKEN   engine token
+  RUSHDB_ENGINE_SCOPE   tenant on a multitenant engine (optional)
+
+Hosted HTTP mode
+  MCP_TRANSPORT=http    serve Streamable HTTP with OAuth instead of stdio
+  PORT                  HTTP port (default 3001)
+
+Docs: https://docs.rushdb.com/mcp-server
+`
+
+const cliArgs = process.argv.slice(2)
+if (cliArgs.includes('--help') || cliArgs.includes('-h')) {
+  process.stdout.write(HELP)
+  process.exit(0)
+}
+if (cliArgs.includes('--version') || cliArgs.includes('-v')) {
+  process.stdout.write(`${PACKAGE_VERSION}\n`)
+  process.exit(0)
+}
+
 const mcpTransport = process.env.MCP_TRANSPORT || 'stdio'
 
 if (mcpTransport === 'http') {
@@ -960,7 +998,10 @@ if (mcpTransport === 'http') {
   const { serve } = await import('@hono/node-server')
 
   // ── Prometheus metrics (request status counters + duration) ──
-  const client = await import('prom-client')
+  // prom-client is CommonJS: in the bundled build its dynamic import resolves to
+  // a namespace whose exports sit on `default`.
+  const promClient: any = await import('prom-client')
+  const client: typeof import('prom-client') = promClient.default ?? promClient
   const register = new client.Registry()
   client.collectDefaultMetrics({ register, prefix: 'rushdb_mcp_' })
   const httpRequestsTotal = new client.Counter({
@@ -1264,6 +1305,18 @@ if (mcpTransport === 'http') {
   })
 } else {
   // ── STDIO mode (default) ──
+  // In direct mode, fail at startup with a clear message when the engine settings
+  // are missing or nothing answers at RUSHDB_ENGINE_URL.
+  if (isDirectMode()) {
+    try {
+      await checkDirectEngine()
+    } catch (error) {
+      process.stderr.write(
+        `RushDB MCP server: ${error instanceof Error ? error.message : String(error)}\n`
+      )
+      process.exit(1)
+    }
+  }
   // Resolve the API key's access level up front so read-only keys hide write tools.
   if (process.env.RUSHDB_API_KEY && !isDirectMode()) {
     try {

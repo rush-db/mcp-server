@@ -1484,7 +1484,8 @@ export const tools: Tool[] = (
               },
               returnResult: {
                 type: 'boolean',
-                description: 'Return created/upserted records instead of just OK message'
+                description:
+                  'Return the created/upserted records and their ids (default true). Set false for large loads: the result then reports how many rows were written, without ids.'
               },
               skipEmptyValues: {
                 type: 'boolean',
@@ -1573,15 +1574,27 @@ export const tools: Tool[] = (
       annotations: READ_ONLY,
       securitySchemes: READ_SCHEMES,
       description:
-        'Returns the complete RushDB SearchQuery specification as a focused reference document. ' +
+        'The RushDB SearchQuery specification, one section at a time. ' +
+        'Call it first with no arguments: it returns a short table of contents (§0–§14) saying what each section covers and when to read it. ' +
+        'Then request only the sections your query needs with `section` (a number, or a slug such as "where", "select", "groupby", "collect", "relationships", "examples"). ' +
         'Covers: all WHERE operators (string/number/boolean, date/time/duration types, points with $within and $distance ordering, component objects/vector/$exists/$type), ' +
-        'relationship traversal syntax ($alias/$relation with variable-length hops/$cycle ring detection/$id), logical grouping ($and/$or/$not/$nor/$xor), ' +
-        'all select functions ($sum/$avg/$min/$max/$count/$collect/$timeBucket), both groupBy modes (dimensional + self-group), ' +
-        'late-ordering rules, root-label vs related-label traversal rules, COLLECT nesting, limit rules by query mode, multi-hop path discovery, ' +
-        'enum normalization, validation checklist, and annotated query examples. ' +
+        'relationship traversal ($alias/$relation with variable-length hops/$cycle/$id), logical grouping ($and/$or/$not/$nor/$xor), ' +
+        'select functions ($sum/$avg/$min/$max/$count/$collect/$timeBucket), both groupBy modes, late ordering, COLLECT nesting, limit rules, ' +
+        'enum normalization, a validation checklist and annotated examples. ' +
         'CALL THIS before building any findRecords query that involves dates, metrics, groupBy, relationship traversal, or vector search. ' +
-        'Do not guess operator syntax — use this spec as the source of truth.',
-      inputSchema: { type: 'object', properties: {}, required: [] }
+        'Do not guess operator syntax — use this spec as the source of truth. ' +
+        '`section: "all"` returns the whole text (about 46 KB), which some clients truncate; prefer sections.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          section: {
+            type: 'string',
+            description:
+              'Optional. Omit for the table of contents. A section number as a string ("3"), a slug ("where", "select", "groupby", "collect", "limit", "relationships", "checklist", "examples"), or "all" for the full text.'
+          }
+        },
+        required: []
+      }
     },
     {
       name: 'setRecord',

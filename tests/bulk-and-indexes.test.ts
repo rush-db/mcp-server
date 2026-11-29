@@ -7,6 +7,9 @@ const state: { indexes: any } = { indexes: undefined }
 const write = (method: string) => async (params: any) => {
   calls.push([method, params.data.length])
   if (calls.length - 1 === failAt) throw new Error('503 unavailable')
+  // Like the SDK: with returnResult=false the server returns no records, and the
+  // SDK reports an empty list with a total of 0 even though the rows were written.
+  if (params.options?.returnResult === false) return { data: [], total: 0 }
   const data = params.data.map((row: any, i: number) => ({ id: `${calls.length}-${i}`, data: row }))
   return { data, total: data.length }
 }
@@ -48,6 +51,43 @@ describe('bulkCreateRecords batching', () => {
     const small = await bulkCreateRecords({ label: 'Item', data: rows(3) })
     expect(calls).toEqual([['createMany', 3]])
     expect(small.message).toBe("Successfully created 3 records with label 'Item'")
+  })
+
+  it('reports the written count with returnResult true and false', async () => {
+    const { bulkCreateRecords } = await import('../tools/bulkCreateRecords.js')
+
+    const withIds = await bulkCreateRecords({ label: 'Product', data: rows(1000), options: { returnResult: true } })
+    expect(withIds.total).toBe(1000)
+    expect(withIds.ids).toHaveLength(1000)
+    expect(withIds.data).toHaveLength(1000)
+    expect(withIds.message).toBe("Successfully created 1000 records with label 'Product'")
+
+    const withoutIds = await bulkCreateRecords({ label: 'Product', data: rows(1000), options: { returnResult: false } })
+    expect(withoutIds.total).toBe(1000)
+    expect(withoutIds.ids).toEqual([])
+    expect(withoutIds.data).toEqual([])
+    expect(withoutIds.message).toBe(
+      "Successfully created 1000 records with label 'Product' (ids not returned: returnResult=false)"
+    )
+
+    const batched = await bulkCreateRecords({ label: 'Product', data: rows(12_001), options: { returnResult: false } })
+    expect(batched.total).toBe(12_001)
+    expect(batched.message).toBe(
+      "Successfully created 12001 records with label 'Product' in 3 batches (ids not returned: returnResult=false)"
+    )
+  })
+
+  it('counts committed rows in a failure note with returnResult=false', async () => {
+    const { bulkCreateRecords } = await import('../tools/bulkCreateRecords.js')
+    calls.length = 0
+    failAt = 1
+    const error: any = await bulkCreateRecords({
+      label: 'Item',
+      data: rows(12_001),
+      options: { returnResult: false }
+    }).catch((e) => e)
+    failAt = -1
+    expect(error.partialWrite).toContain('batch 1 (rows 1–5000, 5000 records) committed')
   })
 
   it('also splits by size', async () => {

@@ -110,6 +110,20 @@ export function describeBatchFailure(params: {
   return `Sent in ${n} batches, ${how}: ${parts.join('; ')}. ${next}`
 }
 
+/**
+ * How many rows one successful request wrote. The response's total (or count)
+ * when it has one; otherwise the returned records. With returnResult=false the
+ * server returns no records and the SDK reports a total of 0, yet a request that
+ * succeeded wrote (created or merged) every row it carried, so the batch size is
+ * the written count.
+ */
+function writtenCount(result: any, returned: any[], sent: number, returnResult?: boolean): number {
+  const reported = [result?.total, result?.count].find((n) => typeof n === 'number' && n > 0)
+  if (reported !== undefined) return reported
+  if (returned.length) return returned.length
+  return returnResult === false ? sent : 0
+}
+
 export async function bulkCreateRecords({
   label,
   data,
@@ -151,14 +165,16 @@ export async function bulkCreateRecords({
       }
       throw error
     }
-    ids.push(...result.data.map((record: any) => record.id))
-    records.push(...result.data.map((record: any) => record.data))
-    total += result.total ?? result.data.length
+    const returned: any[] = Array.isArray(result?.data) ? result.data : []
+    ids.push(...returned.map((record: any) => record.id))
+    records.push(...returned.map((record: any) => record.data))
+    total += writtenCount(result, returned, batch.length, normalizedOptions.returnResult)
   }
 
   const batched = batches.length > 1 ? ` in ${batches.length} batches` : ''
+  const withoutIds = normalizedOptions.returnResult === false ? ' (ids not returned: returnResult=false)' : ''
   return {
-    message: `Successfully created ${ids.length} records with label '${label}'${batched}`,
+    message: `Successfully created ${total} records with label '${label}'${batched}${withoutIds}`,
     ids,
     data: records,
     total

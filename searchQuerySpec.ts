@@ -774,6 +774,9 @@ XOR / exclusive range:
   where:{ budget:{ $xor:{ $lte:10000000, $gte:15000000 } } }
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+§14) WHERE BY TOOL — RESOURCE-LOCAL RULES
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
 Resource-local where rule:
   - findRecords.where, exportRecords.where, and bulkDeleteRecords.where apply to Records.
   - findRelationships.where applies to relationship edges: type maps to type(rel), all

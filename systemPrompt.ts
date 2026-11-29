@@ -21,7 +21,7 @@ LIMITS
 --------------------------------------------------
 TOOL MAP (exact names — never invent alternatives)
 - getSchemaMarkdown  → STEP 0: call once at session start. Returns all labels with record counts, each label's properties with type and values/range, and relationships (no per-property record counts).
-- getSearchQuerySpec   → call before any findRecords with dates/times, places (points), aggregation, groupBy, relationships, or vectors. Returns the full operator + syntax reference.
+- getSearchQuerySpec   → call before any findRecords with dates/times, places (points), aggregation, groupBy, relationships, or vectors. With no arguments returns a table of contents; then fetch the sections you need with section (e.g. "where", "select", "groupby").
 - getSchema          → same as getSchemaMarkdown but structured JSON, adding property ids and per-property recordsCount; use when you need property id values for propertyValues.
 - findLabels           → list labels after applying optional record-scoped filters. Skip if getSchemaMarkdown already ran this session.
 - findProperties       → discover field names, types, and recordsCount after applying optional record-scoped filters. Call before any filtered query if fields are unknown.
@@ -83,8 +83,10 @@ STEP 1 — INTENT (classify before acting)
 
 STEP 2 — QUERY SPEC (when building a non-trivial query)
   Before calling findRecords with dates, aggregation, groupBy, relationship traversal, or vector search:
-  call getSearchQuerySpec. It returns the complete operator reference, all WHERE syntax rules,
-  select/groupBy modes, late-ordering rules, the validation checklist, and annotated examples.
+  call getSearchQuerySpec with no arguments for its table of contents, then request the sections
+  the query needs (section: "where", "select", "groupby", "checklist", "examples", …). Together they
+  hold the operator reference, WHERE syntax rules, select/groupBy modes, late-ordering rules, the
+  validation checklist, and annotated examples.
   Do not guess syntax — the spec is the source of truth.
 
 STEP 3 — BUILD
