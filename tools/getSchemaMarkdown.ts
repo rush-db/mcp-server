@@ -31,3 +31,36 @@ export async function getSchemaMarkdown(params: { labels?: string[]; force?: boo
   const result = await db.ai.getSchemaMarkdown(params)
   return result.data
 }
+
+export const EMPTY_STORE_MESSAGE =
+  'Connected. The database has no records yet; create records with bulkCreateRecords or createRecord.'
+
+/**
+ * True when schema Markdown lists no labels: empty text, or a "## Labels" table
+ * with a header and no rows. An empty store is a valid state, and an empty
+ * schema reads to agents like a failed call, so the tool says so in words.
+ */
+export function schemaHasNoLabels(markdown: unknown): boolean {
+  const text = typeof markdown === 'string' ? markdown.trim() : ''
+  if (!text) return true
+  const lines = text.split(/\r?\n/)
+  const start = lines.findIndex((line) => /^##\s+Labels\s*$/i.test(line.trim()))
+  if (start === -1) return false
+  const rows: string[] = []
+  for (const line of lines.slice(start + 1)) {
+    const trimmed = line.trim()
+    if (/^#{1,6}\s/.test(trimmed) || trimmed === '---') break
+    if (trimmed.startsWith('|')) rows.push(trimmed)
+  }
+  // The first row is the table header; separator rows are only dashes, colons and pipes.
+  return rows.slice(1).filter((row) => !/^[|\s:-]+$/.test(row)).length === 0
+}
+
+/** The text the MCP tool returns: the schema, or a plain line when there is nothing to show. */
+export function schemaMarkdownText(markdown: unknown, labels?: string[]): string {
+  if (!schemaHasNoLabels(markdown)) return markdown as string
+  if (labels?.length) {
+    return `Connected. No records with label ${labels.map((l) => `'${l}'`).join(', ')}; labels are case-sensitive. Call getSchemaMarkdown without labels to list the labels that exist.`
+  }
+  return EMPTY_STORE_MESSAGE
+}

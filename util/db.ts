@@ -35,6 +35,28 @@ function directEngineConfig(): { token: string; engineUrl: string; scope?: strin
   return { token, engineUrl, scope: process.env.RUSHDB_ENGINE_SCOPE || undefined }
 }
 
+/**
+ * Checks, before the stdio server starts in direct mode, that the engine settings
+ * are present and that something answers at RUSHDB_ENGINE_URL. Any HTTP response
+ * counts as reachable; a refused or timed-out connection throws a message that
+ * names the URL, so an MCP client shows why the server did not start instead of
+ * failing on the first tool call.
+ */
+export async function checkDirectEngine(timeoutMs = 5000): Promise<void> {
+  const { engineUrl } = directEngineConfig()
+  try {
+    await fetch(engineUrl, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) })
+  } catch (error: any) {
+    const reason =
+      error?.name === 'TimeoutError' ? `no answer within ${timeoutMs / 1000} s`
+      : error?.cause?.code ?? error?.cause?.message ?? error?.message ?? String(error)
+    throw new Error(
+      `cannot reach the RushDB engine at ${engineUrl} (${reason}). ` +
+        'Start the engine (for example `rushdb up`) or fix RUSHDB_ENGINE_URL.'
+    )
+  }
+}
+
 // ─── .env fallback resolution ────────────────────────────────────────────────
 
 function ensureEnvLoaded() {

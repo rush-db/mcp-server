@@ -25,30 +25,34 @@ const isWatch = process.argv.includes('--watch')
 // Check if production mode is enabled
 const isProd = process.argv.includes('--prod')
 
+// The published package has no runtime dependencies: the production build
+// bundles everything into build/, so a cold `npx -y @rushdb/mcp-server` only
+// downloads this one tarball. Code that only the hosted HTTP mode needs (hono,
+// @hono/node-server, prom-client, jose) is loaded with dynamic import() and lands
+// in separate chunks, so the default stdio mode never parses it.
 const buildOptions = {
   entryPoints: ['index.ts'],
   bundle: true,
   platform: 'node',
   target: 'node18',
   format: 'esm',
-  outfile: 'build/index.js',
+  ...(isProd ?
+    { outdir: 'build', splitting: true, chunkNames: 'chunks/[name]-[hash]' }
+  : { outfile: 'build/index.js' }),
   banner: {
     // In prod, bundled CJS deps use dynamic require() which breaks in ESM.
     // Inject a createRequire shim so they resolve Node built-ins correctly.
     js:
       isProd ?
-        '#!/usr/bin/env node\nimport{createRequire}from"module";const require=createRequire(import.meta.url);'
+        '#!/usr/bin/env node\nimport{createRequire as __rushdbCreateRequire}from"module";const require=__rushdbCreateRequire(import.meta.url);'
       : '#!/usr/bin/env node'
   },
-  external:
-    isProd ?
-      [
-        // Bundle @modelcontextprotocol/sdk and other runtime deps into the output
-        // so Docker prod image needs no node_modules install.
-        // Keep only the workspace SDK external — copied explicitly into the image.
-        '@rushdb/javascript-sdk'
-      ]
-    : ['@rushdb/javascript-sdk', '@modelcontextprotocol/sdk', 'jsonschema', 'dotenv'],
+  external: isProd ? [] : ['@rushdb/javascript-sdk', '@modelcontextprotocol/sdk', 'jsonschema', 'dotenv'],
+  define: {
+    'process.env.RUSHDB_MCP_VERSION': JSON.stringify(
+      JSON.parse(fs.readFileSync(resolve(__dirname, 'package.json'), 'utf8')).version
+    )
+  },
   minify: isProd,
   sourcemap: !isProd,
   logLevel: 'info'
@@ -60,7 +64,7 @@ const chmodAndLogPlugin = {
   setup(build) {
     build.onEnd((result) => {
       try {
-        const outfile = buildOptions.outfile
+        const outfile = buildOptions.outfile ?? resolve(buildOptions.outdir, 'index.js')
         if (fs.existsSync(outfile)) {
           fs.chmodSync(outfile, '755')
         }

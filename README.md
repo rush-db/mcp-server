@@ -147,7 +147,7 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 | `resolveNames` | The real label or property behind a name that is not in the schema (`patients` → `Patient`) |
 | `getJoinCandidates` | How labels reference each other, from property names and exact value containment, with evidence (RushDB Cloud only) |
 | `deleteProperty` | Remove a property and its values from all records |
-| `getSearchQuerySpec` | The complete SearchQuery syntax reference |
+| `getSearchQuerySpec` | The SearchQuery syntax reference: a table of contents with no arguments, one section with `section` (`"where"`, `"select"`, `"groupby"`, a number), or the full text with `section: "all"` |
 | `getQueryBuilderPrompt` | The built-in query builder prompt (for clients without MCP Prompts support) |
 
 ### Records

@@ -25,3 +25,18 @@ jobs:
       - run: pnpm types:check
       - run: pnpm test
       - run: npm pack --dry-run
+
+  # The release builds the image from this Dockerfile; build it here too and
+  # check that it answers an MCP initialize over stdio.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t rushdb-mcp-ci .
+      - name: Handshake over stdio
+        run: |
+          set -euo pipefail
+          out=$( (printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"ci","version":"1"}}}'; sleep 3) \
+            | docker run -i --rm rushdb-mcp-ci)
+          echo "${out}" | head -c 300; echo
+          echo "${out}" | grep -q '"serverInfo":{"name":"rushdb-mcp-server"'
