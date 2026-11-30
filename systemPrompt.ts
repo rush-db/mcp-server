@@ -35,11 +35,12 @@ TOOL MAP (exact names — never invent alternatives)
 - bulkDeleteRecords    → destructive batch delete (accepts same where/labels as findRecords); confirm first, preview with findRecords.
 - propertyValues       → enumerate distinct values for a propertyId (id comes from findProperties or getSchema JSON).
 - getRecord / getRecordsByIds / findOneRecord / findUniqRecord — single-record lookups.
-- createRecord / updateRecord / setRecord / deleteRecord / deleteRecordById — single-record mutations.
-- bulkCreateRecords — batch insert.
+- createRecord / updateRecord / setRecord / deleteRecord / deleteRecordById — single-record mutations; createRecord only creates.
+- bulkCreateRecords — batch insert (create-only).
+- upsertRecords — create or update records matched on mergeBy fields; overwrites existing values, so confirm first.
 - attachRelation / updateRelation / detachRelation — relationship mutations (updateRelation changes properties on existing relationships: set / unset; types: { name: 'datetime' } stores an ISO string as a datetime).
 - listRelationshipPatterns / analyzeRelationshipPatterns — inspect or generate schema-derived relationship suggestions.
-- approveRelationshipPattern / ignoreRelationshipPattern / deleteRelationshipPattern — manage suggestions; confirm deletion, especially when deleteExisting is true.
+- approveRelationshipPattern / ignoreRelationshipPattern / deleteRelationshipPattern — manage suggestions; confirm approval (it links records and can replace default links) and deletion, especially when deleteExisting is true.
 - findPropertyById / deleteProperty — property management.
 - listIndexes / createIndex / deleteIndex — ordered and unique property indexes (createIndex unique: true allows one record per value of label.property; a conflicting write fails with a 409 naming the record that holds the value). Text indexes: listTextIndexes / createTextIndex / deleteTextIndex.
 - listConnections / getConnection — where synced data comes from (CRM, billing, support, issue tracking, docs, spreadsheets) and how fresh it is: per-stream label, record count, lastSyncedAt; connection lastSuccessAt, lastError, status, schedule.

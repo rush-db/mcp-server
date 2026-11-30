@@ -101,9 +101,13 @@ async function resolveJwtContext(jwt: string, projectId?: string): Promise<Reque
 
   let payload: any
   try {
-    const validAudiences = [MCP_RESOURCE_URL, RUSHDB_OAUTH_ISSUER].filter((value): value is string =>
-      Boolean(value)
-    )
+    // Tokens requested for the /mcp resource (the protected resource metadata
+    // names it) carry it as audience; older links carry the bare origin.
+    const validAudiences = [
+      MCP_RESOURCE_URL,
+      MCP_RESOURCE_URL && `${MCP_RESOURCE_URL.replace(/\/+$/, '')}/mcp`,
+      RUSHDB_OAUTH_ISSUER
+    ].filter((value): value is string => Boolean(value))
 
     // Try JWKS verification first (RS256 — production path)
     const JWKS = createRemoteJWKSet(new URL(`${RUSHDB_OAUTH_ISSUER}/.well-known/jwks.json`))
