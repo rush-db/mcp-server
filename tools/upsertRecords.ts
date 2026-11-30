@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { writeRecords } from './bulkCreateRecords.js'
+import { createOptions, writeRecords } from './bulkCreateRecords.js'
 
 export async function upsertRecords({
   label,
@@ -38,7 +38,7 @@ export async function upsertRecords({
     label,
     data,
     transactionId,
-    options: { ...options, mergeBy, mergeStrategy },
+    options: { ...createOptions(options), mergeBy, mergeStrategy },
     verb: 'upserted'
   })
 }

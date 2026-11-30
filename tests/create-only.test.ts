@@ -33,6 +33,9 @@ describe('create-only record tools', () => {
   it.each([
     ['createRecord', { mergeBy: ['email'] }],
     ['createRecord', { mergeStrategy: 'rewrite' }],
+    ['createRecord', { merge: true }],
+    ['bulkCreateRecords', { merge: true }],
+    ['bulkCreateRecords', { merge: false }],
     ['bulkCreateRecords', { mergeBy: [], returnResult: true }]
   ])('%s refuses old merge options %j and writes nothing', async (tool, options) => {
     const { createRecord } = await import('../tools/createRecord.js')
@@ -45,10 +48,15 @@ describe('create-only record tools', () => {
     expect(sent).toEqual([])
   })
 
-  it('bulkCreateRecords still takes returnResult and skipEmptyValues', async () => {
+  it('bulkCreateRecords forwards only returnResult and skipEmptyValues', async () => {
     const { bulkCreateRecords } = await import('../tools/bulkCreateRecords.js')
-    await bulkCreateRecords({ label: 'User', data: [{ n: 1 }], options: { skipEmptyValues: true } })
-    expect(sent[0].params.options).toEqual({ skipEmptyValues: true, returnResult: true })
+    const options = { skipEmptyValues: true, unknown: 1 } as any
+    await bulkCreateRecords({ label: 'User', data: [{ n: 1 }], options })
+    await bulkCreateRecords({ label: 'Order', data: [{ n: 1, line: { sku: 'a' } }], options })
+    expect(sent.map((call) => [call.method, call.params.options])).toEqual([
+      ['createMany', { skipEmptyValues: true, returnResult: true }],
+      ['importJson', { skipEmptyValues: true, returnResult: true }]
+    ])
   })
 })
 
@@ -78,6 +86,12 @@ describe('upsertRecords', () => {
     })
     expect(sent[0].method).toBe('importJson')
     expect(sent[0].params.options).toEqual({ mergeBy: [], mergeStrategy: 'rewrite', returnResult: false })
+  })
+
+  it('takes merge settings only from its own arguments', async () => {
+    const { upsertRecords } = await import('../tools/upsertRecords.js')
+    await upsertRecords({ label: 'User', data: [{ n: 1 }], mergeBy: ['n'], options: { merge: true } as any })
+    expect(sent[0].params.options).toEqual({ mergeBy: ['n'], mergeStrategy: 'append', returnResult: true })
   })
 
   it('needs mergeBy', async () => {

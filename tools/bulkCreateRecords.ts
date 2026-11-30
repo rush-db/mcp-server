@@ -128,18 +128,34 @@ function writtenCount(result: any, returned: any[], sent: number, returnResult?:
 
 /**
  * createRecord and bulkCreateRecords are create-only (destructiveHint false).
- * Until 3.8 they took mergeBy/mergeStrategy, which change existing records;
- * refuse those and point to upsertRecords rather than overwrite silently.
+ * Until 3.8 they took mergeBy/mergeStrategy (and the server also reads `merge`,
+ * an upsert on every key), which change existing records; refuse those and
+ * point to upsertRecords rather than overwrite silently.
  */
 export function assertCreateOnly(tool: string, options: unknown): void {
   if (!options || typeof options !== 'object') return
-  const merge = ['mergeBy', 'mergeStrategy'].filter((key) => (options as Record<string, unknown>)[key] !== undefined)
+  const merge = ['merge', 'mergeBy', 'mergeStrategy'].filter(
+    (key) => (options as Record<string, unknown>)[key] !== undefined
+  )
   if (merge.length) {
     throw new Error(
       `${tool} only creates new records and no longer accepts options.${merge.join(' / options.')}. ` +
         'Nothing was written. To update records that match on some fields, call upsertRecords with the same label and data, ' +
         'mergeBy and mergeStrategy as top-level arguments.'
     )
+  }
+}
+
+/**
+ * The options a write forwards: only those the tool schemas list. Tool input is
+ * not validated against inputSchema, so anything else (such as `merge`) would
+ * reach the server as is.
+ */
+export function createOptions(options: unknown): Pick<WriteOptions, 'returnResult' | 'skipEmptyValues'> {
+  const { returnResult, skipEmptyValues } = (options && typeof options === 'object' ? options : {}) as WriteOptions
+  return {
+    ...(returnResult !== undefined && { returnResult }),
+    ...(skipEmptyValues !== undefined && { skipEmptyValues })
   }
 }
 
@@ -150,7 +166,7 @@ export async function bulkCreateRecords({
   options
 }: BulkCreateRecordsArgs): Promise<BulkCreateRecordsResult> {
   assertCreateOnly('bulkCreateRecords', options)
-  return writeRecords({ label, data, transactionId, options, verb: 'created' })
+  return writeRecords({ label, data, transactionId, options: createOptions(options), verb: 'created' })
 }
 
 /**

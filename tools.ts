@@ -1018,7 +1018,7 @@ export const tools: Tool[] = (
       securitySchemes: WRITE_SCHEMES,
       description:
         'Create one new record. Create-only: it never changes or deletes an existing record. ' +
-        'Nested objects in data become new linked records. ' +
+        'data must be flat (values are strings, numbers, booleans, null or arrays of them); for nested JSON, which becomes linked records, use bulkCreateRecords. ' +
         'Use the exact label casing returned by findLabels. ' +
         'To update a record that matches on some fields (upsert), use upsertRecords.',
 

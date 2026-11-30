@@ -45,7 +45,7 @@ describe('registerWellKnownRoutes', () => {
       authorization_servers: ['https://mcp.example.com'],
       scopes_supported: ['records:read', 'records:write'],
       bearer_methods_supported: ['header'],
-      resource_documentation: 'https://docs.rushdb.com/mcp-server'
+      resource_documentation: 'https://docs.rushdb.com/connect/mcp'
     })
     expect(proxy).not.toHaveBeenCalled()
   })
