@@ -51,16 +51,11 @@ describe('tool annotations', () => {
     }
   })
 
-  it('makes upsert and pattern approval destructive but idempotent', () => {
-    for (const name of ['upsertRecords', 'approveRelationshipPattern']) {
-      const { annotations } = tools.find((tool) => tool.name === name)!
-      expect(annotations, name).toEqual({
-        readOnlyHint: false,
-        openWorldHint: false,
-        destructiveHint: true,
-        idempotentHint: true
-      })
-    }
+  it('makes upsert destructive and not idempotent, pattern approval destructive and idempotent', () => {
+    const annotations = (name: string) => tools.find((tool) => tool.name === name)!.annotations
+    const destroy = { readOnlyHint: false, openWorldHint: false, destructiveHint: true }
+    expect(annotations('upsertRecords')).toEqual({ ...destroy, idempotentHint: false })
+    expect(annotations('approveRelationshipPattern')).toEqual({ ...destroy, idempotentHint: true })
   })
 
   it('keeps read-only tools non-destructive and idempotent', () => {

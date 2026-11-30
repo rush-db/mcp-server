@@ -1487,7 +1487,9 @@ export const tools: Tool[] = (
     {
       name: 'upsertRecords',
       title: 'Upsert records',
-      annotations: IDEMPOTENT_DESTROY,
+      // Not idempotent: a repeat can add records (rows without their mergeBy
+      // fields, nested children) and with "append" rewrites the given fields again.
+      annotations: { ...DESTROY, idempotentHint: false },
       securitySchemes: WRITE_SCHEMES,
       description:
         'Create or update records of one label, matched on the mergeBy fields. ' +
