@@ -35,6 +35,7 @@ export type ToolName =
   | 'ignoreRelationshipPattern'
   | 'deleteRelationshipPattern'
   | 'bulkCreateRecords'
+  | 'upsertRecords'
   | 'bulkDeleteRecords'
   | 'exportRecords'
   | 'helpAddToClient'
@@ -98,6 +99,7 @@ export const TOOL_SDK_METHODS: Record<ToolName, string[]> = {
   ignoreRelationshipPattern: ['relationships.patterns.ignore'],
   deleteRelationshipPattern: ['relationships.patterns.delete'],
   bulkCreateRecords: ['records.createMany', 'records.importJson'],
+  upsertRecords: ['records.createMany', 'records.importJson'],
   bulkDeleteRecords: ['records.delete'],
   exportRecords: ['records.export'],
   helpAddToClient: [],
@@ -206,6 +208,18 @@ const RECORD_SCHEMA: Schema = {
 }
 
 const NULLABLE_RECORD_SCHEMA: Schema = { anyOf: [RECORD_SCHEMA, { type: 'null' }] }
+
+// Options shared by bulkCreateRecords and upsertRecords.
+const RETURN_RESULT_OPTION: Schema = {
+  type: 'boolean',
+  description:
+    'Return the written records and their ids (default true). Set false for large loads: the result then reports how many rows were written, without ids.'
+}
+const SKIP_EMPTY_VALUES_OPTION: Schema = {
+  type: 'boolean',
+  description:
+    'When true, empty strings ("") and empty arrays ([]) are treated as unset and not stored. 0 and false are kept. Useful for imports where empty cells mean "no data". Defaults to false.'
+}
 
 const CONNECTION_SCHEMA: Schema = {
   type: 'object',
@@ -374,6 +388,18 @@ const RELATIONSHIP_PATTERN_LIST_SCHEMA: Schema = {
     }
   },
   required: ['patterns', 'relationships'],
+  additionalProperties: false
+}
+
+const BULK_WRITE_OUTPUT_SCHEMA: Schema = {
+  type: 'object',
+  properties: {
+    message: { type: 'string' },
+    ids: { type: 'array', items: { type: 'string' } },
+    data: { type: 'array', items: RECORD_SCHEMA },
+    total: { type: 'number' }
+  },
+  required: ['message', 'ids', 'data', 'total'],
   additionalProperties: false
 }
 
@@ -551,7 +577,7 @@ const outputSchemas = {
   listRelationshipPatterns: RELATIONSHIP_PATTERN_LIST_SCHEMA,
   analyzeRelationshipPatterns: {
     type: 'object',
-    properties: { queued: { type: 'boolean' } },
+    properties: { queued: { type: 'boolean' }, estimatedCredits: { type: 'number' } },
     required: ['queued'],
     additionalProperties: false
   },
@@ -573,17 +599,8 @@ const outputSchemas = {
     required: ['deleted'],
     additionalProperties: false
   },
-  bulkCreateRecords: {
-    type: 'object',
-    properties: {
-      message: { type: 'string' },
-      ids: { type: 'array', items: { type: 'string' } },
-      data: { type: 'array', items: RECORD_SCHEMA },
-      total: { type: 'number' }
-    },
-    required: ['message', 'ids', 'data', 'total'],
-    additionalProperties: false
-  },
+  bulkCreateRecords: BULK_WRITE_OUTPUT_SCHEMA,
+  upsertRecords: BULK_WRITE_OUTPUT_SCHEMA,
   bulkDeleteRecords: MESSAGE_SCHEMA,
   exportRecords: {
     type: 'object',
@@ -1000,36 +1017,17 @@ export const tools: Tool[] = (
       annotations: WRITE,
       securitySchemes: WRITE_SCHEMES,
       description:
-        'Create a new record. ' +
+        'Create one new record. Create-only: it never changes or deletes an existing record. ' +
+        'Nested objects in data become new linked records. ' +
         'Use the exact label casing returned by findLabels. ' +
-        'Set mergeStrategy + mergeBy in options to enable upsert semantics (merge existing vs. replace). ' +
-        'With them, a matching existing record is changed in place: "append" overwrites the given fields, "rewrite" also deletes the fields not given.',
+        'To update a record that matches on some fields (upsert), use upsertRecords.',
 
       inputSchema: {
         type: 'object',
         properties: {
           label: { type: 'string', description: 'Label for the record' },
           data: { type: 'object', description: 'The record data to insert' },
-          transactionId: { type: 'string', description: 'Optional transaction ID for atomic creation' },
-          options: {
-            type: 'object',
-            description: 'Optional creation/upsert options',
-            properties: {
-              mergeStrategy: {
-                type: 'string',
-                enum: ['append', 'rewrite'],
-                description:
-                  'Upsert strategy when matching an existing record: append/merge keeps unspecified existing properties; rewrite replaces.'
-              },
-              mergeBy: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Fields used to match an existing record. Empty array => all incoming keys. Presence (even empty) triggers upsert when combined with mergeStrategy or alone.'
-              }
-            },
-            required: []
-          }
+          transactionId: { type: 'string', description: 'Optional transaction ID for atomic creation' }
         },
         required: ['label', 'data']
       }
@@ -1392,21 +1390,29 @@ export const tools: Tool[] = (
       securitySchemes: WRITE_SCHEMES,
       description:
         'Queue schema analysis to generate relationship pattern suggestions for the current project. ' +
-        'This may invoke the configured LLM. Poll listRelationshipPatterns to inspect completion status and suggestions.',
+        'It only writes suggestions; records and relationships are not changed until a pattern is approved. ' +
+        'The analysis calls an LLM: on RushDB Cloud it uses AI credits (the result gives estimatedCredits). ' +
+        'Poll listRelationshipPatterns to inspect completion status and suggestions.',
       inputSchema: { type: 'object', properties: {}, required: [] }
     },
     {
       name: 'approveRelationshipPattern',
       title: 'Approve relationship pattern',
-      annotations: WRITE,
+      annotations: IDEMPOTENT_DESTROY,
       securitySchemes: WRITE_SCHEMES,
       description:
-        'Approve and apply a suggested relationship pattern. ' +
-        'Call listRelationshipPatterns first so the user can review the inferred source, target, direction, type, mode, and confidence.',
+        'Approve one suggested relationship pattern and link the records it matches. Record properties are never changed. ' +
+        'What gets written depends on the pattern mode: "join_pattern" creates a relationship of the pattern type between every source and target record whose keys match ' +
+        '(one per matching pair; the count is not capped) and replaces default-type links between those pairs; ' +
+        '"retype_existing_relationship" changes the type of the existing default relationships between the two labels. ' +
+        'The pattern then stays approved, so records written later are linked the same way. ' +
+        'Linking runs in the background: the result is the pattern with status "approved"; listRelationshipPatterns shows lastAppliedAt and sampleMatchCount (relationships written) once done, or lastError. ' +
+        'Approving an approved pattern again changes nothing. deleteRelationshipPattern with deleteExisting removes the links it made, but does not restore the default links it replaced. ' +
+        'Call listRelationshipPatterns first and confirm the source, target, direction, type and mode with the user.',
       inputSchema: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'ID of the suggested relationship pattern to approve.' }
+          id: { type: 'string', description: 'ID of a suggested pattern from listRelationshipPatterns.' }
         },
         required: ['id']
       }
@@ -1453,9 +1459,8 @@ export const tools: Tool[] = (
       annotations: WRITE,
       securitySchemes: WRITE_SCHEMES,
       description:
-        'Insert multiple records of the same label in one call. ' +
-        'Set mergeStrategy ("append" to keep existing unspecified fields, "rewrite" to replace) and mergeBy (fields to match on) in options to enable upsert semantics. ' +
-        'With them, matching existing records are changed in place and the given fields are overwritten. ' +
+        'Insert multiple new records of the same label in one call. Create-only: it never changes or deletes existing records. ' +
+        'Nested objects become new linked records. To update records that match on some fields (upsert), use upsertRecords. ' +
         'Use the exact label casing returned by findLabels. ' +
         'Large calls are sent in batches of 5,000 flat rows (10,000 nested documents, at most about 8 MB each). Batches are not atomic without a transactionId: ' +
         'if one fails, the error names the batches that committed, the one that failed and those not sent, with row ranges; resend only the uncommitted rows.',
@@ -1468,35 +1473,61 @@ export const tools: Tool[] = (
           transactionId: { type: 'string', description: 'Optional transaction ID for atomic bulk creation' },
           options: {
             type: 'object',
-            description: 'Optional bulk creation/upsert options',
+            description: 'Optional bulk creation options',
             properties: {
-              mergeStrategy: {
-                type: 'string',
-                enum: ['append', 'rewrite'],
-                description:
-                  'Global upsert strategy for the batch: append/merge keeps existing unspecified properties; rewrite replaces.'
-              },
-              mergeBy: {
-                type: 'array',
-                items: { type: 'string' },
-                description:
-                  'Global fields used to match existing records. Empty array => all keys of each record. Presence triggers upsert semantics.'
-              },
-              returnResult: {
-                type: 'boolean',
-                description:
-                  'Return the created/upserted records and their ids (default true). Set false for large loads: the result then reports how many rows were written, without ids.'
-              },
-              skipEmptyValues: {
-                type: 'boolean',
-                description:
-                  'When true, empty strings ("") and empty arrays ([]) are treated as unset and not stored. 0 and false are kept. Useful for imports where empty cells mean "no data". Defaults to false.'
-              }
+              returnResult: RETURN_RESULT_OPTION,
+              skipEmptyValues: SKIP_EMPTY_VALUES_OPTION
             },
             required: []
           }
         },
         required: ['label', 'data']
+      }
+    },
+    {
+      name: 'upsertRecords',
+      title: 'Upsert records',
+      annotations: IDEMPOTENT_DESTROY,
+      securitySchemes: WRITE_SCHEMES,
+      description:
+        'Create or update records of one label, matched on the mergeBy fields. ' +
+        'A row that matches an existing record changes it in place: "append" (default) overwrites the given fields and keeps the others; ' +
+        '"rewrite" also deletes the fields the row does not give. A row with no match creates a new record. ' +
+        'Overwrites existing data: confirm with the user first, and use createRecord / bulkCreateRecords when nothing should change. ' +
+        'Same batching as bulkCreateRecords (5,000 flat rows, 10,000 nested documents per request; not atomic without a transactionId).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          label: { type: 'string', description: 'Label for all records' },
+          data: {
+            type: 'array',
+            items: { type: 'object' },
+            description: 'Rows to create or update. Pass one row to upsert a single record.'
+          },
+          mergeBy: {
+            type: 'array',
+            items: { type: 'string' },
+            description:
+              'Fields that identify an existing record, e.g. ["email"]. An empty array matches on every key of each row.'
+          },
+          mergeStrategy: {
+            type: 'string',
+            enum: ['append', 'rewrite'],
+            description:
+              '"append" (default) overwrites the given fields and keeps the rest; "rewrite" replaces the whole record with the row.'
+          },
+          transactionId: { type: 'string', description: 'Optional transaction ID for an atomic upsert' },
+          options: {
+            type: 'object',
+            description: 'Optional upsert options',
+            properties: {
+              returnResult: RETURN_RESULT_OPTION,
+              skipEmptyValues: SKIP_EMPTY_VALUES_OPTION
+            },
+            required: []
+          }
+        },
+        required: ['label', 'data', 'mergeBy']
       }
     },
     {
@@ -1872,7 +1903,8 @@ export const tools: Tool[] = (
         'Create a new embedding index policy for a string property. ' +
         'For managed indexes (default), RushDB asynchronously embeds every existing value and keeps new values embedded on write. ' +
         'For external indexes (sourceType: "external"), the client supplies vectors via upsertEmbeddingVectors. ' +
-        'Once the index status becomes "ready" (check with getEmbeddingIndexStats), use vectorSearch to query.',
+        'Once the index status becomes "ready" (check with getEmbeddingIndexStats), use vectorSearch to query. ' +
+        'On RushDB Cloud, managed embedding (the backfill of existing values and later writes) uses AI credits: 10,000 embedded tokens = 1 credit. External indexes and self-hosted engines use none.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1988,7 +2020,8 @@ export const tools: Tool[] = (
         'For managed indexes: provide a free-text `query` — RushDB embeds it and returns the most similar records ranked by similarity (__score). ' +
         'For external indexes: provide a `queryVector` (pre-computed number[]) instead of query text. ' +
         'A `where` filter narrows candidates before ranking. ' +
-        'Requires an embedding index in "ready" status for the given label+propertyName.',
+        'Requires an embedding index in "ready" status for the given label+propertyName. ' +
+        'On RushDB Cloud, embedding a text query uses AI credits (10,000 tokens = 1 credit); a queryVector uses none.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -2397,7 +2430,8 @@ export const tools: Tool[] = (
         'Convert a natural-language question into one read-only SQL statement over the project schema, run it, and return the results plus the statement, a short title for it and any warnings. ' +
         'Rows that select a record come back as records; aggregates such as counts and totals come back as plain rows. ' +
         'Use this for user-facing questions such as "Who are piloting Falcon?" or "How many orders per city?". ' +
-        'For direct vector similarity over an embedding index, use vectorSearch instead.',
+        'For direct vector similarity over an embedding index, use vectorSearch instead. ' +
+        'On RushDB Cloud each call uses AI credits (a typical question is about 1 credit); a self-hosted engine uses none.',
       inputSchema: {
         type: 'object',
         properties: {

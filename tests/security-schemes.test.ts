@@ -30,7 +30,7 @@ describe('tool security schemes', () => {
   })
 
   it('allow every tool for records:write, as for both scopes', () => {
-    expect(tools).toHaveLength(56)
+    expect(tools).toHaveLength(57)
     expect(tools.filter((tool) => isToolAllowedForScopes(tool, ['records:write']))).toEqual(tools)
     expect(tools.filter((tool) => isToolAllowedForScopes(tool, ['records:read', 'records:write']))).toEqual(tools)
   })

@@ -46,6 +46,7 @@ import { approveRelationshipPattern } from './tools/approveRelationshipPattern.j
 import { ignoreRelationshipPattern } from './tools/ignoreRelationshipPattern.js'
 import { deleteRelationshipPattern } from './tools/deleteRelationshipPattern.js'
 import { bulkCreateRecords } from './tools/bulkCreateRecords.js'
+import { upsertRecords } from './tools/upsertRecords.js'
 import { bulkDeleteRecords } from './tools/bulkDeleteRecords.js'
 import { exportRecords } from './tools/exportRecords.js'
 import { helpAddToClient } from './tools/helpAddToClient.js'
@@ -90,7 +91,8 @@ import { getSearchQuerySpec } from './tools/getSearchQuerySpec.js'
 import { checkDirectEngine, isDirectMode, requestContext, RequestContext } from './util/db.js'
 import { describeKnownError, formatCatalogWarnings, type CatalogCheckMode } from './util/catalog.js'
 import { fetchApiKeyScopes, resolveRequestContext, makeMcpAuthError } from './util/auth.js'
-import { registerWellKnownRoutes } from './util/wellKnown.js'
+import { PROTECTED_RESOURCE_PATHS, registerWellKnownRoutes } from './util/wellKnown.js'
+import { describeBillingError } from './util/billing.js'
 
 // Replaced with the package version by the production build (esbuild define).
 const PACKAGE_VERSION = process.env.RUSHDB_MCP_VERSION ?? 'dev'
@@ -281,9 +283,7 @@ function createMcpServer(): Server {
               label: args.label as string,
               data: args.data as Record<string, any>,
               transactionId: args.transactionId as string | undefined,
-              options: args.options as
-                | { mergeStrategy?: 'append' | 'rewrite'; mergeBy?: string[] }
-                | undefined
+              options: args.options
             })
             return toolResult(createResult, `${createResult.message}\nID: ${createResult.id}`)
 
@@ -401,14 +401,23 @@ function createMcpServer(): Server {
 
           case 'analyzeRelationshipPatterns': {
             const analysis = await analyzeRelationshipPatterns()
-            return toolResult(analysis, 'Relationship pattern analysis queued.')
+            const credits = (analysis as any)?.estimatedCredits
+            return toolResult(
+              analysis,
+              typeof credits === 'number' ?
+                `Relationship pattern analysis queued (about ${credits} AI credits).`
+              : 'Relationship pattern analysis queued.'
+            )
           }
 
           case 'approveRelationshipPattern': {
             const pattern = await approveRelationshipPattern({ id: args.id as string })
             return toolResult(
               { pattern: pattern ?? null },
-              pattern ? JSON.stringify(pattern, null, 2) : 'Relationship pattern not found.'
+              pattern ?
+                'Pattern approved. Linking runs in the background; listRelationshipPatterns shows lastAppliedAt and sampleMatchCount when done.\n' +
+                  JSON.stringify(pattern, null, 2)
+              : 'Relationship pattern not found. Nothing was changed.'
             )
           }
 
@@ -433,9 +442,7 @@ function createMcpServer(): Server {
               label: args.label as string,
               data: args.data as Record<string, any>[],
               transactionId: args.transactionId as string | undefined,
-              options: args.options as
-                | { mergeStrategy?: 'append' | 'rewrite'; mergeBy?: string[]; returnResult?: boolean }
-                | undefined
+              options: args.options as { returnResult?: boolean; skipEmptyValues?: boolean } | undefined
             })
             return toolResult(
               bulkCreateResult,
@@ -443,6 +450,23 @@ function createMcpServer(): Server {
                 `${bulkCreateResult.message}\nIDs: ${bulkCreateResult.ids.join(', ')}`
               : bulkCreateResult.message
             )
+
+          case 'upsertRecords': {
+            const upsertResult = await upsertRecords({
+              label: args.label as string,
+              data: args.data as Record<string, any>[],
+              mergeBy: args.mergeBy as string[],
+              mergeStrategy: args.mergeStrategy as 'append' | 'rewrite' | undefined,
+              transactionId: args.transactionId as string | undefined,
+              options: args.options as { returnResult?: boolean; skipEmptyValues?: boolean } | undefined
+            })
+            return toolResult(
+              upsertResult,
+              upsertResult.ids.length ?
+                `${upsertResult.message}\nIDs: ${upsertResult.ids.join(', ')}`
+              : upsertResult.message
+            )
+          }
 
           case 'bulkDeleteRecords':
             const bulkDeleteResult = await bulkDeleteRecords({
@@ -862,9 +886,10 @@ function createMcpServer(): Server {
 
       const message = error instanceof Error ? error.message : String(error)
 
-      // A unique index conflict or a strict catalog check refusal names what
-      // to fix in its details; say that rather than a bare status.
-      const known = describeKnownError(error)
+      // A unique index conflict, a strict catalog check refusal or a RushDB
+      // Cloud AI credits refusal names what to fix in its details; say that
+      // rather than a bare status.
+      const known = describeKnownError(error) ?? describeBillingError(error)
       if (known) {
         const partial = (error as any)?.partialWrite
         return toolError(partial ? `${known}\n${partial}` : known)
@@ -1167,33 +1192,16 @@ if (mcpTransport === 'http') {
   // Proxy OAuth endpoints (authorize / token / JWKS / register / etc.)
   httpApp.all('/oauth/*', proxyOAuthEndpoint)
   httpApp.get('/api/v1/dashboard/mcp-oauth/*', proxyOAuthEndpoint)
-  // OpenAI domain verification challenge, then proxy /.well-known/* paths not handled
-  // above (e.g. jwks.json) directly to platform/core
-  registerWellKnownRoutes(httpApp, proxyOAuthEndpoint)
-
-  // Protected resource metadata — all path variants ChatGPT probes.
-  // Points authorization_servers at *this* server so ChatGPT follows the proxy routes.
-  const protectedResourceDoc = {
-    resource: resourceUrl,
-    authorization_servers: [resourceUrl],
-    scopes_supported: ['projects:read', 'records:read', 'records:write'],
-    bearer_methods_supported: ['header'],
-    resource_documentation: 'https://docs.rushdb.com/mcp-server'
-  }
-  for (const path of [
-    '/.well-known/oauth-protected-resource',
-    '/.well-known/oauth-protected-resource/mcp',
-    '/mcp/.well-known/oauth-protected-resource'
-  ]) {
-    httpApp.get(path, (c) => c.json(protectedResourceDoc))
-  }
+  // OpenAI domain verification challenge and the protected resource metadata,
+  // then proxy the other /.well-known/* paths (e.g. jwks.json) to platform/core.
+  registerWellKnownRoutes(httpApp, proxyOAuthEndpoint, undefined, resourceUrl)
 
   // MCP Streamable HTTP endpoint
   httpApp.post('/mcp', async (c) => {
     const authHeader = c.req.header('Authorization') || ''
     const bearer = authHeader.replace(/^Bearer\s+/i, '').trim()
     const projectId = c.req.query('project_id')
-    const resourceMetadataUrl = `${resourceUrl}/.well-known/oauth-protected-resource`
+    const resourceMetadataUrl = `${resourceUrl}${PROTECTED_RESOURCE_PATHS[0]}`
 
     if (!bearer) {
       c.header(

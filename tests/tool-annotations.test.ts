@@ -5,6 +5,8 @@ import { tools } from '../tools.js'
 const DESTRUCTIVE = new Set([
   'updateRecord',
   'setRecord',
+  'upsertRecords',
+  'approveRelationshipPattern',
   'updateRelation',
   'upsertEmbeddingVectors',
   'syncConnection',
@@ -40,11 +42,24 @@ describe('tool annotations', () => {
     ])
   })
 
-  it('keeps the create tools non-destructive and documents their upsert behavior', () => {
+  it('keeps the create tools create-only, with no merge options', () => {
     for (const name of ['createRecord', 'bulkCreateRecords']) {
       const tool = tools.find((tool) => tool.name === name)!
       expect(tool.annotations.destructiveHint, name).toBe(false)
-      expect(tool.description, name).toMatch(/changed in place/)
+      expect(tool.description, name).toMatch(/Create-only/)
+      expect(JSON.stringify(tool.inputSchema), name).not.toMatch(/merge/)
+    }
+  })
+
+  it('makes upsert and pattern approval destructive but idempotent', () => {
+    for (const name of ['upsertRecords', 'approveRelationshipPattern']) {
+      const { annotations } = tools.find((tool) => tool.name === name)!
+      expect(annotations, name).toEqual({
+        readOnlyHint: false,
+        openWorldHint: false,
+        destructiveHint: true,
+        idempotentHint: true
+      })
     }
   })
 

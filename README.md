@@ -60,7 +60,7 @@ Place this in:
 - **Cursor** — MCP settings in the Cursor config panel
 - **Windsurf** — `~/.codeium/windsurf/mcp_config.json`
 
-**3. That's it.** The agent now has 56 tools for storing, querying, searching and traversing structured memory.
+**3. That's it.** The agent now has 57 tools for storing, querying, searching and traversing structured memory.
 
 > `RUSHDB_API_URL` is optional and defaults to `https://api.rushdb.com/api/v1`, the RushDB Cloud API.
 
@@ -129,7 +129,7 @@ The agent calls `findRelationships` and `findRecords` with relationship filters 
 
 ## Available tools
 
-56 tools, named exactly as below. In direct mode the twelve RushDB Cloud tools are not listed. The full reference, with
+57 tools, named exactly as below. In direct mode the twelve RushDB Cloud tools are not listed. The full reference, with
 inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](https://docs.rushdb.com/3.x/learn/reference/mcp/tools).
 
 ### Discovery and properties
@@ -159,11 +159,12 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 | `findUniqRecord` | Exactly one matching record; fails on zero or several |
 | `getRecord` | One record by ID |
 | `getRecordsByIds` | Several records by ID |
-| `createRecord` | Insert or upsert one record |
+| `createRecord` | Create one new record (create-only; never changes an existing one) |
 | `updateRecord` | Update some fields of a record |
 | `setRecord` | Replace all fields of a record |
 | `deleteRecord` / `deleteRecordById` | Delete one record by ID |
-| `bulkCreateRecords` | Insert or upsert many records with one label, sent in batches of 5,000 flat rows (10,000 nested documents). Batches are not atomic without a `transactionId`; a failure names which batches committed and which did not |
+| `bulkCreateRecords` | Create many new records with one label (create-only), sent in batches of 5,000 flat rows (10,000 nested documents). Batches are not atomic without a `transactionId`; a failure names which batches committed and which did not |
+| `upsertRecords` | Create or update records matched on `mergeBy` fields (`append` keeps other fields, `rewrite` replaces them); same batching as `bulkCreateRecords` |
 | `bulkDeleteRecords` | Delete the records matching a query; `check: "strict"` refuses a filter naming something no record holds (RushDB 3.0.14+) |
 | `exportRecords` | Export matching records as CSV |
 
@@ -181,7 +182,7 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 | Tool | What it does |
 | --- | --- |
 | `findEmbeddingIndexes` | List embedding indexes and their status |
-| `createEmbeddingIndex` | Create an embedding index (on a self-hosted engine, an external one with `dimensions`) |
+| `createEmbeddingIndex` | Create an embedding index (on a self-hosted engine, an external one with `dimensions`). On RushDB Cloud, managed embedding uses AI credits (10,000 tokens = 1 credit) |
 | `getEmbeddingIndexStats` | How many records an index covers and has vectors for |
 | `upsertEmbeddingVectors` | Write your own vectors to an external index |
 | `deleteEmbeddingIndex` | Delete an embedding index and its vectors |
@@ -204,10 +205,10 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 
 | Tool | What it does |
 | --- | --- |
-| `smartSearch` | Turn a natural-language request into SQL and run it |
+| `smartSearch` | Turn a natural-language request into SQL and run it (uses AI credits, about 1 per question) |
 | `listRelationshipPatterns` | List inferred relationship patterns and analysis status |
-| `analyzeRelationshipPatterns` | Queue schema analysis for relationship suggestions |
-| `approveRelationshipPattern` | Approve and apply a suggested pattern |
+| `analyzeRelationshipPatterns` | Queue schema analysis for relationship suggestions (uses AI credits) |
+| `approveRelationshipPattern` | Approve a suggested pattern and link the matching records in the background; it can replace or retype existing default links |
 | `ignoreRelationshipPattern` | Ignore a suggested pattern |
 | `deleteRelationshipPattern` | Delete a pattern and optionally its materialized relationships |
 

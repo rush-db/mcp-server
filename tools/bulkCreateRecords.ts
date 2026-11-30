@@ -15,16 +15,18 @@
 import { db } from '../util/db.js'
 import { isFlatObject } from '../util/isFlatObject.js'
 
+type WriteOptions = {
+  mergeStrategy?: 'append' | 'rewrite'
+  mergeBy?: string[]
+  returnResult?: boolean
+  skipEmptyValues?: boolean
+}
+
 type BulkCreateRecordsArgs = {
   label: string
   data: Record<string, any>[]
   transactionId?: string
-  options?: {
-    mergeStrategy?: 'append' | 'rewrite'
-    mergeBy?: string[]
-    returnResult?: boolean
-    skipEmptyValues?: boolean
-  }
+  options?: Omit<WriteOptions, 'mergeStrategy' | 'mergeBy'>
 }
 
 type BulkCreateRecordsResult = {
@@ -124,12 +126,51 @@ function writtenCount(result: any, returned: any[], sent: number, returnResult?:
   return returnResult === false ? sent : 0
 }
 
+/**
+ * createRecord and bulkCreateRecords are create-only (destructiveHint false).
+ * Until 3.8 they took mergeBy/mergeStrategy, which change existing records;
+ * refuse those and point to upsertRecords rather than overwrite silently.
+ */
+export function assertCreateOnly(tool: string, options: unknown): void {
+  if (!options || typeof options !== 'object') return
+  const merge = ['mergeBy', 'mergeStrategy'].filter((key) => (options as Record<string, unknown>)[key] !== undefined)
+  if (merge.length) {
+    throw new Error(
+      `${tool} only creates new records and no longer accepts options.${merge.join(' / options.')}. ` +
+        'Nothing was written. To update records that match on some fields, call upsertRecords with the same label and data, ' +
+        'mergeBy and mergeStrategy as top-level arguments.'
+    )
+  }
+}
+
 export async function bulkCreateRecords({
   label,
   data,
   transactionId,
   options
 }: BulkCreateRecordsArgs): Promise<BulkCreateRecordsResult> {
+  assertCreateOnly('bulkCreateRecords', options)
+  return writeRecords({ label, data, transactionId, options, verb: 'created' })
+}
+
+/**
+ * Sends rows in batches through createMany (flat rows) or importJson (nested).
+ * With mergeBy/mergeStrategy in options the server upserts (upsertRecords);
+ * without them every row creates a new record.
+ */
+export async function writeRecords({
+  label,
+  data,
+  transactionId,
+  options,
+  verb
+}: {
+  label: string
+  data: Record<string, any>[]
+  transactionId?: string
+  options?: WriteOptions
+  verb: string
+}): Promise<BulkCreateRecordsResult> {
   // Route to the correct SDK method based on data shape
   const allFlat = Array.isArray(data) && data.every(isFlatObject)
   const normalizedOptions = options ? { ...options } : {}
@@ -174,7 +215,7 @@ export async function bulkCreateRecords({
   const batched = batches.length > 1 ? ` in ${batches.length} batches` : ''
   const withoutIds = normalizedOptions.returnResult === false ? ' (ids not returned: returnResult=false)' : ''
   return {
-    message: `Successfully created ${total} records with label '${label}'${batched}${withoutIds}`,
+    message: `Successfully ${verb} ${total} records with label '${label}'${batched}${withoutIds}`,
     ids,
     data: records,
     total

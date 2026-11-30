@@ -1,11 +1,15 @@
 import { Hono } from 'hono'
 import { describe, expect, it, vi } from 'vitest'
-import { OPENAI_APPS_CHALLENGE_PATH, registerWellKnownRoutes } from '../util/wellKnown.js'
+import {
+  OPENAI_APPS_CHALLENGE_PATH,
+  PROTECTED_RESOURCE_PATHS,
+  registerWellKnownRoutes
+} from '../util/wellKnown.js'
 
-const appWith = (token: string | undefined) => {
+const appWith = (token: string | undefined, origin?: string) => {
   const proxy = vi.fn((c) => c.json({ proxied: c.req.path }))
   const app = new Hono()
-  registerWellKnownRoutes(app, proxy, token)
+  registerWellKnownRoutes(app, proxy, token, origin)
   return { app, proxy }
 }
 
@@ -31,5 +35,18 @@ describe('registerWellKnownRoutes', () => {
     const res = await app.request('/.well-known/jwks.json')
     expect(await res.json()).toEqual({ proxied: '/.well-known/jwks.json' })
     expect(proxy).toHaveBeenCalledOnce()
+  })
+
+  it.each(PROTECTED_RESOURCE_PATHS)('serves its own protected resource metadata at %s', async (path) => {
+    const { app, proxy } = appWith(undefined, 'https://mcp.example.com/')
+    const res = await app.request(path)
+    expect(await res.json()).toEqual({
+      resource: 'https://mcp.example.com/mcp',
+      authorization_servers: ['https://mcp.example.com'],
+      scopes_supported: ['records:read', 'records:write'],
+      bearer_methods_supported: ['header'],
+      resource_documentation: 'https://docs.rushdb.com/mcp-server'
+    })
+    expect(proxy).not.toHaveBeenCalled()
   })
 })

@@ -13,19 +13,19 @@
 // limitations under the License.
 
 import { db } from '../util/db.js'
+import { assertCreateOnly } from './bulkCreateRecords.js'
 
 export async function createRecord(params: {
   label: string
   data: Record<string, any>
   transactionId?: string
-  options?: {
-    mergeStrategy?: 'append' | 'rewrite'
-    mergeBy?: string[]
-  }
+  /** Removed in 3.8 (create-only); still read so old merge options fail loudly. */
+  options?: unknown
 }) {
   const { label, data, transactionId, options } = params
+  assertCreateOnly('createRecord', options)
 
-  const result = await db.records.create({ label, data, options }, transactionId)
+  const result = await db.records.create({ label, data }, transactionId)
 
   return {
     success: true,
