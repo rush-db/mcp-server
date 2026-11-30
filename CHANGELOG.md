@@ -1,5 +1,18 @@
 # @rushdb/mcp-server
 
+## 3.8.0
+
+### Minor Changes
+
+- f13f61d: Honest write annotations for the ChatGPT directory, AI credits errors, and the server's own OAuth protected resource metadata.
+
+  - **Breaking for stdio callers that upserted through the create tools:** `createRecord` and `bulkCreateRecords` are create-only and no longer accept `options.merge`, `options.mergeBy` or `options.mergeStrategy`; `bulkCreateRecords` forwards only `returnResult` and `skipEmptyValues`. A call that still passes a merge option is refused with a message naming the replacement, and nothing is written. Use the new `upsertRecords` tool instead: `label`, `data` (one or more rows), `mergeBy` and `mergeStrategy` (`append` by default, or `rewrite`) as top-level arguments, with the same batching, `transactionId`, `returnResult` and `skipEmptyValues` as `bulkCreateRecords`. `upsertRecords` is marked destructive and not idempotent, so clients that confirm overwrites ask first.
+  - `createRecord`'s description says `data` must be flat and points nested JSON to `bulkCreateRecords`.
+  - `approveRelationshipPattern` is marked destructive and idempotent, and its description says what it writes: one relationship per matching record pair (`join_pattern`, which also replaces default-type links between those pairs) or a retype of the existing default relationships (`retype_existing_relationship`), applied in the background and again to records written later. The result text says linking runs in the background.
+  - RushDB Cloud AI credits refusals become clear tool errors: 402 when the plan's AI credits are used up or the spend cap is reached (with the credits needed and left, and the upgrade or spend cap step), 429 when the project reached its daily AI limit (with the reset time), and 413 when an AI request's input is too large. Other 402 billing refusals relay the server's reason.
+  - `smartSearch`, `createEmbeddingIndex`, `vectorSearch` (text queries) and `analyzeRelationshipPatterns` say they use AI credits on RushDB Cloud; `analyzeRelationshipPatterns` reports the estimated credits.
+  - Hosted HTTP mode serves its own `/.well-known/oauth-protected-resource` (and the `/mcp`-suffixed variants) instead of forwarding them to the platform: `resource` is the `/mcp` endpoint URL, `authorization_servers` is the server's origin (the issuer of the authorization server metadata it serves), `scopes_supported` lists only the scopes the authorization server offers, and `resource_documentation` is https://docs.rushdb.com/connect/mcp. The `WWW-Authenticate` challenge points at `/.well-known/oauth-protected-resource/mcp`, and tokens issued for the `/mcp` resource are accepted alongside existing ones.
+
 ## 3.7.0
 
 ### Minor Changes
