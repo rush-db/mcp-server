@@ -22,7 +22,6 @@ export type ToolName =
   | 'createRecord'
   | 'updateRecord'
   | 'deleteRecord'
-  | 'findRecords'
   | 'getRecord'
   | 'getRecordsByIds'
   | 'attachRelation'
@@ -39,8 +38,6 @@ export type ToolName =
   | 'bulkDeleteRecords'
   | 'exportRecords'
   | 'helpAddToClient'
-  | 'getQueryBuilderPrompt'
-  | 'getSearchQuerySpec'
   | 'setRecord'
   | 'findOneRecord'
   | 'findUniqRecord'
@@ -73,6 +70,7 @@ export type ToolName =
   | 'syncConnection'
   | 'listImports'
   | 'getImport'
+  | 'runSql'
 
 /**
  * The SDK methods each tool calls. A tool built on a RushDB Cloud method (the
@@ -86,7 +84,6 @@ export const TOOL_SDK_METHODS: Record<ToolName, string[]> = {
   createRecord: ['records.create'],
   updateRecord: ['records.update'],
   deleteRecord: ['records.deleteById'],
-  findRecords: ['records.find'],
   getRecord: ['records.findById'],
   getRecordsByIds: ['records.findById'],
   attachRelation: ['records.attach'],
@@ -103,8 +100,6 @@ export const TOOL_SDK_METHODS: Record<ToolName, string[]> = {
   bulkDeleteRecords: ['records.delete'],
   exportRecords: ['records.export'],
   helpAddToClient: [],
-  getQueryBuilderPrompt: [],
-  getSearchQuerySpec: [],
   setRecord: ['records.set'],
   findOneRecord: ['records.findOne'],
   findUniqRecord: ['records.findUniq'],
@@ -136,7 +131,8 @@ export const TOOL_SDK_METHODS: Record<ToolName, string[]> = {
   getConnection: ['connections.get'],
   syncConnection: ['connections.sync'],
   listImports: ['imports.list'],
-  getImport: ['imports.get']
+  getImport: ['imports.get'],
+  runSql: ['ai.runSql']
 }
 
 /** Tools offered in direct mode (against a standalone engine). */
@@ -157,6 +153,12 @@ export const DIRECT_MODE_NOTES: Partial<Record<ToolName, string>> = {
   createEmbeddingIndex:
     ' Standalone engine: only external indexes (sourceType "external" with dimensions); managed indexes need RushDB Cloud.'
 }
+
+/** The SearchQuery `where` in brief, for the tools that still filter with it (questions go to runSql). */
+const WHERE_SYNTAX =
+  ' where: { field: value } matches exactly; operators $eq $ne $in $nin $gt $gte $lt $lte, ' +
+  '$contains $startsWith $endsWith (case-insensitive), $exists; combine with $and $or $not; ' +
+  'dates as ISO strings; a nested related label filters through relationships: { Order: { status: "paid" } }.'
 
 type SecurityScheme = { type: 'oauth2'; scopes: string[] } | { type: 'noauth' }
 
@@ -536,7 +538,6 @@ const outputSchemas = {
   createRecord: CREATE_RECORD_OUTPUT_SCHEMA,
   updateRecord: WRITE_RECORD_OUTPUT_SCHEMA,
   deleteRecord: MESSAGE_SCHEMA,
-  findRecords: RECORDS_OUTPUT_SCHEMA,
   getRecord: { type: 'object', properties: { record: NULLABLE_RECORD_SCHEMA }, required: ['record'] },
   getRecordsByIds: RECORDS_OUTPUT_SCHEMA,
   attachRelation: MESSAGE_SCHEMA,
@@ -616,18 +617,6 @@ const outputSchemas = {
     type: 'object',
     properties: { instructions: { type: 'string' } },
     required: ['instructions'],
-    additionalProperties: false
-  },
-  getQueryBuilderPrompt: {
-    type: 'object',
-    properties: { prompt: { type: 'string' } },
-    required: ['prompt'],
-    additionalProperties: false
-  },
-  getSearchQuerySpec: {
-    type: 'object',
-    properties: { spec: { type: 'string' } },
-    required: ['spec'],
     additionalProperties: false
   },
   setRecord: WRITE_RECORD_OUTPUT_SCHEMA,
@@ -772,6 +761,18 @@ const outputSchemas = {
   textSearch: RECORDS_OUTPUT_SCHEMA,
   vectorSearch: RECORDS_OUTPUT_SCHEMA,
   semanticSearch: RECORDS_OUTPUT_SCHEMA,
+  runSql: {
+    type: 'object',
+    properties: {
+      columns: { type: 'array', items: { type: 'string' } },
+      rows: { type: 'array', items: { type: 'array' } },
+      skip: { type: 'number' },
+      hasMore: { type: 'boolean' },
+      warnings: { type: 'array', items: { type: 'object', additionalProperties: true } }
+    },
+    required: ['columns', 'rows', 'skip', 'hasMore'],
+    additionalProperties: false
+  },
   smartSearch: {
     type: 'object',
     properties: {
@@ -917,18 +918,11 @@ export const tools: Tool[] = (
       annotations: READ_ONLY,
       securitySchemes: READ_SCHEMES,
       description:
-        'STEP 0 — call this ONCE at the start of every conversation before constructing any query. ' +
-        'Returns the complete graph schema as compact Markdown: all labels with record counts, ' +
-        'all properties per label with their type and value ranges (min/max for numbers, dates and times, ' +
-        'sample values for strings/booleans; array properties render as type[]), and all cross-label relationships with direction and edge property summaries. ' +
-        'The Properties table includes a "Semantic Search" column: properties with an embedding index show ' +
-        '`sourceType similarityFunction dimensionsd [status]` (e.g. `managed cosine 1536d [ready]`); ' +
-        'others show `—`. A non-`—` value means the property is queryable with aiSemanticSearch. ' +
-        'This single call replaces the need for separate findLabels + findProperties + findRelationships ' +
-        'discovery calls. Use the result to determine exact label names (case-sensitive), field names, ' +
-        'field types, and relationship patterns before building any findRecords query. ' +
-        'Optionally pass `labels` array to narrow the output to specific labels. ' +
-        'Pass `force: true` to bypass the 1-hour schema cache and force a fresh recalculation.',
+        'STEP 0 — call once at the start of the conversation. Returns how to query this project in SQL ' +
+        '(tables, columns, relationship tables, temporal rules), every label with its record count, its properties ' +
+        "with type and sample values or ranges, the relationships, the owner's certified metrics and filters (SQL to " +
+        'use as written), and where synced data comes from. Then answer with runSql. ' +
+        '`labels` narrows the output; `force: true` skips the 1-hour schema cache; `dialect: "searchQuery"` adds the property ids that propertyValues, findPropertyById and deleteProperty take.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -940,6 +934,12 @@ export const tools: Tool[] = (
           force: {
             type: 'boolean',
             description: 'Pass true to bypass the 1-hour schema cache and force a fresh recalculation.'
+          },
+          dialect: {
+            type: 'string',
+            enum: ['sql', 'searchQuery'],
+            description:
+              'sql (default) leads with how to query the project in SQL; searchQuery adds property ids.'
           }
         },
         required: []
@@ -959,7 +959,7 @@ export const tools: Tool[] = (
         'vectorIndexes is non-empty when one or more embedding indexes exist for that property; ' +
         'each entry has: id, sourceType (managed|external), similarityFunction (cosine|euclidean), ' +
         'dimensions (number), status (pending|indexing|ready|error), modelKey. ' +
-        'A non-empty vectorIndexes means the property is queryable with aiSemanticSearch. ' +
+        'A non-empty vectorIndexes means the property is queryable with semanticSearch. ' +
         'Use this when you need property `id` values to pass to propertyValues for deeper drill-down. ' +
         'For initial schema orientation, getSchemaMarkdown uses fewer tokens. ' +
         'Pass `force: true` to bypass the 1-hour schema cache and force a fresh recalculation.',
@@ -992,7 +992,7 @@ export const tools: Tool[] = (
         '`where` is applied to Records, not label metadata; use getSchemaMarkdown to search label names. ' +
         'Returns objects with name (case-sensitive — use exact casing in all subsequent calls) and count (number of matching records). ' +
         'Pick the best matching label by: exact match > starts-with > substring > semantic similarity, preferring higher count on ties. ' +
-        'State your label assumption briefly ("using DEAL for \'deals\'") and proceed without asking.',
+        'State your label assumption briefly ("using DEAL for \'deals\'") and proceed without asking.' + WHERE_SYNTAX,
       inputSchema: {
         type: 'object',
         properties: {
@@ -1040,7 +1040,7 @@ export const tools: Tool[] = (
       description:
         'Partially update a record — only fields present in data are changed; all other existing fields are preserved. ' +
         'Use setRecord instead if you want to replace all fields. ' +
-        'Requires recordId: retrieve it first with findRecords or getRecord if not already known.',
+        'Requires recordId: find it first with runSql (select __id) if not already known.',
 
       inputSchema: {
         type: 'object',
@@ -1060,7 +1060,7 @@ export const tools: Tool[] = (
       securitySchemes: WRITE_SCHEMES,
       description:
         'Delete a single record by ID. Irreversible. ' +
-        'Always confirm with the user before calling. Use findRecords to preview the record first.',
+        'Always confirm with the user before calling. Show the user the record first (getRecord).',
 
       inputSchema: {
         type: 'object',
@@ -1072,93 +1072,12 @@ export const tools: Tool[] = (
       }
     },
     {
-      name: 'findRecords',
-      title: 'Find records',
-      annotations: READ_ONLY,
-      securitySchemes: READ_SCHEMES,
-      description:
-        'Primary read/query/list/search tool for records. Use findRecords to find records, search records, list records, retrieve matching records, filter records, or answer questions from data. ' +
-        'Use this instead of exportRecords unless the user explicitly asks for CSV/export/download. ' +
-        'Search records with a structured SearchQuery. ' +
-        'BEFORE building any query with dates, metrics, groupBy, relationship traversal, or vector search — call getSearchQuerySpec to load the complete syntax reference. ' +
-        'INTENT: metrics/analytics request (count/total/sum/avg/breakdown/top N by metric) → MUST include select + groupBy. NEVER fetch raw records to count/sum manually. ' +
-        'RESPONSE: { data:[...records], total:N, warnings? } — for simple "how many" read total directly; no count select needed. ' +
-        'warnings (catalog check) lists labels, properties or compared texts the data does not hold, with the stored spelling or the property that stores the text: ' +
-        're-run with the suggestion instead of answering "nothing found". ' +
-        'HARD RULES: ' +
-        '(1) NEVER set limit when select is present — restricts the record scan and produces mathematically wrong results. Omit limit for all metrics queries. ' +
-        '(2) labels contains root records only; put related labels inside where traversal blocks with $alias when referenced. ' +
-        '(3) groupBy never accepts alias-only values like "$record"; use "$record.name" or a select key. ' +
-        '(4) Ambiguous/incomplete named references should use $contains on a display property confirmed via schema discovery, not exact equality. ' +
-        '(5) Related-count rankings keep the requested parent/entity as root; count the related alias and order desc for most/more or asc for least/less/fewer.',
-
-      inputSchema: {
-        type: 'object',
-        properties: {
-          labels: { type: 'array', items: { type: 'string' }, description: 'Filter by record labels' },
-          where: {
-            type: 'object',
-            description:
-              'Filter conditions. Field names must match exactly what findProperties/getSchemaMarkdown returns. ' +
-              'Exact match can be field: value or field: { $eq: value }. ' +
-              'For incomplete named references, prefer $contains on a display property confirmed via schema discovery instead of exact equality. ' +
-              'For the complete operator reference (string/number/boolean/dates and times/points with $within/vector/$eq/$exists/$type/logical/$alias/$relation incl. multihop hops/$cycle/$id) call getSearchQuerySpec.'
-          },
-          limit: {
-            type: 'number',
-            description:
-              'Max records for listing queries (default 10, max 1000). ' +
-              'NEVER set when select is present — restricts the scan and produces wrong results.',
-            default: 10
-          },
-          skip: { type: 'number', description: 'Number of records to skip', default: 0 },
-          orderBy: {
-            type: 'object',
-            description:
-              'Sorting configuration: key = field, value = asc|desc. For a point field, { $distance: <GeoJSON Point> } sorts nearest first (RushDB 3.0.14+).',
-            additionalProperties: {
-              anyOf: [
-                { type: 'string', enum: ['asc', 'desc'] },
-                {
-                  type: 'object',
-                  properties: { $distance: { type: 'object', description: 'GeoJSON Point, longitude first' } },
-                  required: ['$distance']
-                }
-              ]
-            }
-          },
-          select: {
-            type: 'object',
-            description:
-              'Map of output-key → select expression. Supports: $sum, $avg, $min, $max, $count, $collect, $timeBucket, math, and references. ' +
-              'See getSearchQuerySpec for full select/groupBy/collect/timeBucket reference.'
-          },
-          groupBy: {
-            type: 'array',
-            items: { type: 'string' },
-            description:
-              'Two modes: (A) Dimensional — "$alias.propertyName" strings, one row per distinct value; ' +
-              '(B) Self-group — select key names, collapses to one row. ' +
-              'Do not use alias-only values such as "$record" or "$related". Call getSearchQuerySpec for full reference.'
-          },
-          check: {
-            type: 'string',
-            enum: ['warn', 'strict', 'off'],
-            description:
-              'Catalog check (RushDB 3.0.14+). Leave unset: the server warns by default and older servers do not know it. ' +
-              '"strict" refuses a query naming a label, property or text no record holds, with the stored spelling; "off" skips the check.'
-          }
-        },
-        required: []
-      }
-    },
-    {
       name: 'getRecord',
       title: 'Get record',
       annotations: READ_ONLY,
       securitySchemes: READ_SCHEMES,
       description:
-        'Fetch a single record by its ID. Use when you already have the ID from a previous findRecords or findOneRecord call.',
+        'Fetch a single record by its ID. Use when you already have the ID, for example from the __id column of a runSql row.',
 
       inputSchema: {
         type: 'object',
@@ -1172,7 +1091,7 @@ export const tools: Tool[] = (
       annotations: READ_ONLY,
       securitySchemes: READ_SCHEMES,
       description:
-        'Fetch multiple records by their IDs in one call. Use after collecting IDs from a findRecords query.',
+        'Fetch multiple records by their IDs in one call. Use after collecting IDs from a runSql query (select __id).',
 
       inputSchema: {
         type: 'object',
@@ -1193,7 +1112,7 @@ export const tools: Tool[] = (
       securitySchemes: WRITE_SCHEMES,
       description:
         'Create a directed or bidirectional relationship between records. ' +
-        'sourceId and targetId/targetIds must already exist — use findRecords to resolve records by name/attribute first.',
+        'sourceId and targetId/targetIds must already exist — use runSql (select __id) to resolve records by name/attribute first.',
 
       inputSchema: {
         type: 'object',
@@ -1331,9 +1250,9 @@ export const tools: Tool[] = (
       securitySchemes: READ_SCHEMES,
       description:
         'Discover and traverse relationships between records. Use this tool in two scenarios: ' +
-        '(1) Multi-hop path discovery — fetch a sample record ID, then call findRelationships with source.where or target.where containing that ID to reveal adjacent labels; repeat to trace the full path before building a nested findRecords where clause. ' +
+        '(1) Multi-hop path discovery — fetch a sample record ID, then call findRelationships with source.where or target.where containing that ID to reveal adjacent labels; repeat to trace the full path. ' +
         '(2) Edge filtering — where applies to relationship type/properties; use source/target for endpoint record predicates. ' +
-        'Does NOT support select or groupBy — use findRecords for metrics/analytics across related labels.',
+        'Does NOT support select or groupBy — use runSql for metrics/analytics across related labels.' + WHERE_SYNTAX,
 
       inputSchema: {
         type: 'object',
@@ -1538,8 +1457,9 @@ export const tools: Tool[] = (
       annotations: DESTROY,
       securitySchemes: WRITE_SCHEMES,
       description:
-        'Delete all records matching a query. IRREVERSIBLE and potentially high-impact. ' +
-        'REQUIRED: always call findRecords with the same labels+where first to show the user a preview, then ask for explicit confirmation before calling this tool.',
+        'Delete all records matching labels + where. IRREVERSIBLE and potentially high-impact. ' +
+        'REQUIRED: first show the user what it would delete (runSql over the same records), then ask for explicit confirmation.' +
+        WHERE_SYNTAX,
 
       inputSchema: {
         type: 'object',
@@ -1565,9 +1485,9 @@ export const tools: Tool[] = (
       securitySchemes: READ_SCHEMES,
       description:
         'Export matching records as a CSV file only when the user explicitly asks to export/download CSV. ' +
-        'For normal reading, answering, listing, searching, or inspecting records, use findRecords instead. ' +
-        'Accepts the same labels/where/orderBy filters as findRecords. ' +
-        'Call findProperties first to know available field names if constructing a where filter.',
+        'For normal reading, answering, listing, searching, or inspecting records, use runSql instead. ' +
+        'Filters with labels/where/orderBy; field names come from getSchemaMarkdown.' +
+        WHERE_SYNTAX,
 
       inputSchema: {
         type: 'object',
@@ -1591,43 +1511,6 @@ export const tools: Tool[] = (
       securitySchemes: READ_SCHEMES,
       description: 'Help the user add the RushDB MCP server to their MCP client',
       inputSchema: { type: 'object', properties: {}, required: [] }
-    },
-    {
-      name: 'getQueryBuilderPrompt',
-      title: 'Get query builder prompt',
-      annotations: READ_ONLY,
-      securitySchemes: READ_SCHEMES,
-      description:
-        'Return the RushDB system prompt. Use this if your MCP client does not support the Prompts API.',
-      inputSchema: { type: 'object', properties: {}, required: [] }
-    },
-    {
-      name: 'getSearchQuerySpec',
-      title: 'Get search query spec',
-      annotations: READ_ONLY,
-      securitySchemes: READ_SCHEMES,
-      description:
-        'The RushDB SearchQuery specification, one section at a time. ' +
-        'Call it first with no arguments: it returns a short table of contents (§0–§14) saying what each section covers and when to read it. ' +
-        'Then request only the sections your query needs with `section` (a number, or a slug such as "where", "select", "groupby", "collect", "relationships", "examples"). ' +
-        'Covers: all WHERE operators (string/number/boolean, date/time/duration types, points with $within and $distance ordering, component objects/vector/$exists/$type), ' +
-        'relationship traversal ($alias/$relation with variable-length hops/$cycle/$id), logical grouping ($and/$or/$not/$nor/$xor), ' +
-        'select functions ($sum/$avg/$min/$max/$count/$collect/$timeBucket), both groupBy modes, late ordering, COLLECT nesting, limit rules, ' +
-        'enum normalization, a validation checklist and annotated examples. ' +
-        'CALL THIS before building any findRecords query that involves dates, metrics, groupBy, relationship traversal, or vector search. ' +
-        'Do not guess operator syntax — use this spec as the source of truth. ' +
-        '`section: "all"` returns the whole text (about 46 KB), which some clients truncate; prefer sections.',
-      inputSchema: {
-        type: 'object',
-        properties: {
-          section: {
-            type: 'string',
-            description:
-              'Optional. Omit for the table of contents. A section number as a string ("3"), a slug ("where", "select", "groupby", "collect", "limit", "relationships", "checklist", "examples"), or "all" for the full text.'
-          }
-        },
-        required: []
-      }
     },
     {
       name: 'setRecord',
@@ -1657,7 +1540,7 @@ export const tools: Tool[] = (
       description:
         'Return the first record matching the query — useful for entity resolution probes. ' +
         'Call with where: { <nameField>: { $contains: "..." } } and a small limit to resolve a named entity to its ID before using it in a relationship filter. ' +
-        'Prefer this over findRecords when you need exactly one representative match rather than a full list.',
+        'Prefer runSql for lists and answers.' + WHERE_SYNTAX,
 
       inputSchema: {
         type: 'object',
@@ -1676,7 +1559,7 @@ export const tools: Tool[] = (
       description:
         'Return the single record that uniquely matches the query — throws if zero or more than one record matches. ' +
         'Use for unique-key lookups (email, code, slug) where exactly one result is expected. ' +
-        'Use findOneRecord instead when you only want the first match and duplicates are acceptable.',
+        'Use findOneRecord instead when you only want the first match and duplicates are acceptable.' + WHERE_SYNTAX,
 
       inputSchema: {
         type: 'object',
@@ -1713,7 +1596,7 @@ export const tools: Tool[] = (
       description:
         'Get statistics or distinct values for a specific property, identified by the `id` field returned from findProperties. ' +
         'What this tool returns depends on the property type:\n' +
-        '  • number / datetime / date / localdatetime / localtime / duration → returns { min, max } (dates and times as ISO 8601 text in their own type) — use this to answer range, min/max, or spread questions. No findRecords aggregation needed.\n' +
+        '  • number / datetime / date / localdatetime / localtime / duration → returns { min, max } (dates and times as ISO 8601 text in their own type) — use this to answer range, min/max, or spread questions.\n' +
         '  • string / boolean  → returns a list of all distinct values — use this to canonicalize filter values before querying.\n' +
         'Workflow for range/min/max questions: (1) findLabels, (2) findProperties to find the field and get its id and type, (3) call this tool with that id if type is number or a date/time type. ' +
         'With `query`, a text no value matches comes back with warnings naming the stored spelling (RushDB 3.0.14+).',
@@ -1834,9 +1717,9 @@ export const tools: Tool[] = (
         'Use the `name` field as the field name in where/orderBy/groupBy clauses. ' +
         'Use the `id` field as the `propertyId` argument to propertyValues. ' +
         'After calling this tool, decide the next step based on the field type: ' +
-        'number or a date/time type → call propertyValues(propertyId) to get { min, max } for range questions, OR use findRecords with select: { min: ..., max: ... }; ' +
-        'point → filter with $within and sort with $distance (getSearchQuerySpec); ' +
-        'string or boolean → call propertyValues(propertyId) to get distinct values before filtering.',
+        'number or a date/time type → call propertyValues(propertyId) to get { min, max } for range questions, OR use runSql with min()/max(); ' +
+        'point → filter with $within and sort with $distance; ' +
+        'string or boolean → call propertyValues(propertyId) to get distinct values before filtering.' + WHERE_SYNTAX,
       inputSchema: {
         type: 'object',
         properties: {
@@ -2424,6 +2307,28 @@ export const tools: Tool[] = (
       }
     },
     {
+      name: 'runSql',
+      title: 'Run SQL',
+      annotations: READ_ONLY,
+      securitySchemes: READ_SCHEMES,
+      description:
+        'Run one read-only SELECT (PostgreSQL dialect) over the project and return its rows as columns + rows. ' +
+        'Labels are tables ("Person"), properties are quoted columns plus __id, relationship type T is rushdb_edges.t ' +
+        '(join __source_id / __target_id to __id); getSchemaMarkdown lists the exact names and how to write the query. ' +
+        'Aggregate in SQL for counts and totals. hasMore: page on with skip. ' +
+        'An error names what to fix (unknown table or column with suggestions, a time or size limit): fix the statement and run it again. ' +
+        'Free on every plan.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sql: { type: 'string', description: 'One SELECT (or WITH … SELECT), no semicolon.' },
+          limit: { type: 'number', description: 'Rows to return, default 100, at most 1000.' },
+          skip: { type: 'number', description: 'Rows to skip, for the next page (default 0).' }
+        },
+        required: ['sql']
+      }
+    },
+    {
       name: 'smartSearch',
       title: 'Smart search',
       annotations: READ_ONLY,
@@ -2431,9 +2336,8 @@ export const tools: Tool[] = (
       description:
         'Convert a natural-language question into one read-only SQL statement over the project schema, run it, and return the results plus the statement, a short title for it and any warnings. ' +
         'Rows that select a record come back as records; aggregates such as counts and totals come back as plain rows. ' +
-        'Use this for user-facing questions such as "Who are piloting Falcon?" or "How many orders per city?". ' +
         'For direct vector similarity over an embedding index, use vectorSearch instead. ' +
-        'On RushDB Cloud each call uses AI credits (a typical question is about 1 credit); a self-hosted engine uses none.',
+        'On RushDB Cloud each call uses AI credits (a typical question is about 1 credit): write the statement yourself with runSql instead, and use this only when the user asks for Smart search.',
       inputSchema: {
         type: 'object',
         properties: {

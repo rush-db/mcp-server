@@ -89,9 +89,11 @@ RUSHDB_TOKEN=local-development-token rushdb up --data-dir ./rushdb-data
 }
 ```
 
-Direct mode offers every tool whose work the engine does: schema discovery, record reads and writes (with
-ordering, projections and aggregations), relationships, labels and properties, bulk import and CSV export, text
-indexes and keyword search, and external vector indexes with vector search by a `queryVector` you supply.
+Direct mode offers every tool whose work the engine does: schema discovery, read-only SQL (`runSql`), record
+reads and writes, relationships, labels and properties, bulk import and CSV export, text indexes and keyword
+search, and external vector indexes with vector search by a `queryVector` you supply. `runSql` needs the engine
+to run SQL: `sql` must be among `rushdb serve --languages` (the default set includes it; for example
+`--languages cypher,sql`). Without it, `runSql` answers with how to enable it.
 The RushDB Cloud tools are not listed and are refused if called: `smartSearch` (natural-language search),
 the relationship-pattern tools, and anything that needs managed embeddings (a text `query` for vector search,
 managed indexes). The MCP HTTP transport is unavailable in direct mode because its OAuth flow belongs to
@@ -119,17 +121,37 @@ The agent calls `createRecord` to store a structured memory. Later:
 
 > "What auth decisions have we made?"
 
-The agent calls `getSchemaMarkdown` to learn what is stored, then `findRecords`, `textSearch` or `vectorSearch`.
+The agent calls `getSchemaMarkdown` to learn what is stored, then answers with one SQL statement (`runSql`), or with `textSearch` / `vectorSearch` for meaning-based questions.
 
 > "Show me everything related to our auth system."
 
-The agent calls `findRelationships` and `findRecords` with relationship filters to traverse the graph of connected records.
+The agent joins the relationship tables in SQL (`rushdb_edges.<type>`) to traverse the graph of connected records.
+
+---
+
+## Answering questions with SQL
+
+The server gives the agent the shortest path to an answer: `getSchemaMarkdown` returns the schema together with
+how to query it in SQL (labels are tables, properties are columns, relationship type `T` is the table
+`rushdb_edges.t`, plus the project's certified metrics and filters), and `runSql` runs one read-only `SELECT` and
+returns its rows. No query language to learn first.
+
+- `runSql` is read-only (the engine refuses anything but a `SELECT`), bounded by a time limit and scan and size caps,
+  and free on every plan. A refused statement comes back with the reason and what to change (an unknown column with
+  suggestions, a time limit), so the agent fixes it and runs it again.
+- Tools that still filter with a SearchQuery `where` (`bulkDeleteRecords`, `exportRecords`, `findOneRecord`,
+  `findUniqRecord`, `findRelationships`, `findLabels`, `findProperties`) state the syntax in their own description.
+
+**Breaking change in 3.9.0** (shipped as a minor): `findRecords`, `getSearchQuerySpec` and `getQueryBuilderPrompt` are
+removed. Answer questions with `getSchemaMarkdown` and `runSql` instead: counts, lists, filters, rankings,
+groupings and joins are one `SELECT`. The toolset switch (`RUSHDB_MCP_TOOLS`, `?tools=`) is gone too; there is one
+toolset.
 
 ---
 
 ## Available tools
 
-57 tools, named exactly as below. In direct mode the twelve RushDB Cloud tools are not listed. The full reference, with
+55 tools, named exactly as below. In direct mode the twelve RushDB Cloud tools are not listed. The full reference, with
 inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](https://docs.rushdb.com/3.x/learn/reference/mcp/tools).
 
 ### Discovery and properties
@@ -147,14 +169,11 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 | `resolveNames` | The real label or property behind a name that is not in the schema (`patients` → `Patient`) |
 | `getJoinCandidates` | How labels reference each other, from property names and exact value containment, with evidence (RushDB Cloud only) |
 | `deleteProperty` | Remove a property and its values from all records |
-| `getSearchQuerySpec` | The SearchQuery syntax reference: a table of contents with no arguments, one section with `section` (`"where"`, `"select"`, `"groupby"`, a number), or the full text with `section: "all"` |
-| `getQueryBuilderPrompt` | The built-in query builder prompt (for clients without MCP Prompts support) |
 
 ### Records
 
 | Tool | What it does |
 | --- | --- |
-| `findRecords` | Search records; ordering (incl. nearest first by `$distance`), projections, grouping and aggregations. On RushDB 3.0.14+ the result carries `warnings` when the query names a label, property or text no record holds, with the stored spelling; `check: "strict"` refuses such a query instead |
 | `findOneRecord` | The first matching record |
 | `findUniqRecord` | Exactly one matching record; fails on zero or several |
 | `getRecord` | One record by ID |
@@ -205,6 +224,7 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 
 | Tool | What it does |
 | --- | --- |
+| `runSql` | Run one read-only SQL `SELECT` over the project and return its rows (free) |
 | `smartSearch` | Turn a natural-language request into SQL and run it (uses AI credits, about 1 per question) |
 | `listRelationshipPatterns` | List inferred relationship patterns and analysis status |
 | `analyzeRelationshipPatterns` | Queue schema analysis for relationship suggestions (uses AI credits) |
@@ -244,9 +264,9 @@ RushDB exposes a system prompt via the MCP Prompts API that teaches the agent to
 
 1. Client calls `prompts/list` → finds `rushdb.queryBuilder`
 2. Client calls `prompts/get` → injects it as the session system message
-3. Agent now does discovery-first queries automatically
+3. Agent reads the schema first, then answers with SQL
 
-Most MCP clients handle this at session start. If your client doesn't support MCP Prompts, call `getQueryBuilderPrompt` and inject the result as your system message.
+Most MCP clients handle this at session start. Clients without MCP Prompts support still get the same text as the server's `instructions` in the initialize response.
 
 ---
 

@@ -59,25 +59,6 @@ describe('catalog warnings', () => {
     expect(formatCatalogWarnings([berlin])).toMatch(/^CATALOG WARNINGS: .*\n- No Person record stores "berlin"/)
   })
 
-  it('findRecords returns warnings and sends context.check only when asked', async () => {
-    const { findRecords } = await import('../tools/findRecords.js')
-    findResult = { data: [], total: 0, catalogWarnings: [berlin] }
-    expect(await findRecords({ labels: ['Person'], where: { city: 'berlin' } })).toEqual({
-      data: [],
-      total: 0,
-      warnings: [berlin]
-    })
-    findResult = { data: [{ data: { city: 'Berlin' } }], total: 1 }
-    expect(await findRecords({ labels: ['Person'], where: { city: 'Berlin' }, check: 'strict' })).toEqual({
-      data: [{ city: 'Berlin' }],
-      total: 1
-    })
-    expect(calls.splice(0)).toEqual([
-      ['records.find', { labels: ['Person'], where: { city: 'berlin' } }],
-      ['records.find', { labels: ['Person'], where: { city: 'Berlin' }, context: { check: 'strict' } }]
-    ])
-  })
-
   it('bulkDeleteRecords passes check through', async () => {
     const { bulkDeleteRecords } = await import('../tools/bulkDeleteRecords.js')
     await bulkDeleteRecords({ labels: ['Task'], where: { status: { $ne: 'done' } }, check: 'strict' })

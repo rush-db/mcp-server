@@ -48,7 +48,7 @@
     "@hono/node-server": "1.19.13",
     "@modelcontextprotocol/inspector": "^0.17.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "@rushdb/javascript-sdk": "^3.5.0",
+    "@rushdb/javascript-sdk": "^3.6.0",
     "@types/node": "^20.17.23",
     "dotenv": "^16.4.7",
     "esbuild": "^0.25.0",

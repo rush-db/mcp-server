@@ -73,7 +73,7 @@ describe('describeBillingError', () => {
     )
     expect(text).toBe(
       'Too large for one AI request (413): The project schema is too large for one AI request (about 250000 tokens; one request allows 200000). ' +
-        'Nothing ran. Answer the question with getSchemaMarkdown and findRecords instead.'
+        'Nothing ran. Answer the question with getSchemaMarkdown and runSql instead.'
     )
   })
 

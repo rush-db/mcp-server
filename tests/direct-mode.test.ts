@@ -21,7 +21,7 @@ describe('standalone direct mode', () => {
       const cloud = methods.some((method) => method in CLOUD_ONLY_METHODS)
       expect(DIRECT_ENGINE_TOOL_NAMES.has(tool as any), tool).toBe(!cloud)
     }
-    for (const tool of ['textSearch', 'exportRecords', 'bulkCreateRecords', 'findRelationships', 'createTextIndex']) {
+    for (const tool of ['runSql', 'textSearch', 'exportRecords', 'bulkCreateRecords', 'findRelationships', 'createTextIndex']) {
       expect(DIRECT_ENGINE_TOOL_NAMES.has(tool as any), tool).toBe(true)
     }
     for (const tool of ['smartSearch', 'listRelationshipPatterns', 'approveRelationshipPattern']) {

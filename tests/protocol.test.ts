@@ -72,15 +72,15 @@ describe('MCP handshake', () => {
 
     await session.notify('notifications/initialized')
     const list = await session.request('tools/list')
-    expect(list.result.tools.map((tool: any) => tool.name)).toContain('getSearchQuerySpec')
+    expect(list.result.tools.map((tool: any) => tool.name)).toContain('runSql')
   }, 20_000)
 
   it('negotiates with the SDK client', async () => {
     const client = new Client({ name: 'protocol-test', version: '1.0.0' })
     await client.connect(start())
     expect(client.getServerVersion()?.name).toBe('rushdb-mcp-server')
-    const toc = await client.callTool({ name: 'getSearchQuerySpec', arguments: {} })
-    expect((toc.content as any)[0].text).toContain('table of contents')
+    const help = await client.callTool({ name: 'helpAddToClient', arguments: {} })
+    expect((help.content as any)[0].text).toMatch(/RushDB/)
     await client.close()
   }, 20_000)
 })

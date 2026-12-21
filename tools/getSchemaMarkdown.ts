@@ -27,7 +27,9 @@ import { db } from '../util/db.js'
  * discovery calls in most cases.
  * Pass `force: true` to bypass the 1-hour schema cache and force a fresh recalculation.
  */
-export async function getSchemaMarkdown(params: { labels?: string[]; force?: boolean } = {}) {
+export async function getSchemaMarkdown(
+  params: { labels?: string[]; force?: boolean; dialect?: 'sql' | 'searchQuery' } = {}
+) {
   const result = await db.ai.getSchemaMarkdown(params)
   return result.data
 }
