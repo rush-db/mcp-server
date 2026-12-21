@@ -32,7 +32,7 @@ const LEAN = { expand: false, total: false }
 
 const isUnknownOptionError = (error: unknown) => {
   const { status } = errorInfo(error)
-  return status === 400 && /unrecognized key|expand|total/i.test(String((error as Error)?.message ?? ''))
+  return status === 400 && /unrecognized key/i.test(String((error as Error)?.message ?? ''))
 }
 
 /**

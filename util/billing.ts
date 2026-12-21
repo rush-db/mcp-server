@@ -84,7 +84,7 @@ export function describeBillingError(error: unknown): string | undefined {
       estimated !== undefined && max !== undefined ? ` (about ${estimated} tokens; one request allows ${max})` : ''
     return (
       `Too large for one AI request (413): ${String(body.message ?? 'The input is too large for one AI request').replace(/\.$/, '')}${size}. ` +
-      'Nothing ran. Answer the question with getSchemaMarkdown and findRecords instead.'
+      'Nothing ran. Answer the question with getSchemaMarkdown and runSql instead.'
     )
   }
 

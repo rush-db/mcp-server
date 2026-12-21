@@ -38,6 +38,15 @@ describe('runSql', () => {
     })
   })
 
+  it('does not retry a statement error that only mentions a column called total', async () => {
+    const { runSql } = await import('../tools/runSql.js')
+    reply = async () => {
+      throw httpError(400, 'column "total" not found', { code: 'not_found' })
+    }
+    await expect(runSql({ sql: 'SELECT total FROM "Order"' })).rejects.toMatchObject({ status: 400 })
+    expect(runSqlCalls).toHaveLength(1)
+  })
+
   it('caps the page at 1000 rows', async () => {
     const { runSql } = await import('../tools/runSql.js')
     reply = async () => ({ data: [] })
@@ -84,53 +93,61 @@ describe('runSql', () => {
   })
 })
 
-describe('tool profiles', () => {
-  it('defaults to SQL, honours the request and the environment, and keeps direct mode classic', async () => {
-    const { parseToolProfile, resolveToolProfile } = await import('../profiles.js')
-    expect(resolveToolProfile({ direct: false })).toBe('sql')
-    expect(resolveToolProfile({ env: 'classic', direct: false })).toBe('classic')
-    expect(resolveToolProfile({ requested: 'sql', env: 'classic', direct: false })).toBe('sql')
-    expect(resolveToolProfile({ requested: 'sql', direct: true })).toBe('classic')
-    expect(parseToolProfile('SearchQuery')).toBe('classic')
-    expect(parseToolProfile('all')).toBe('classic')
-    expect(parseToolProfile('nope')).toBeUndefined()
-  })
+describe('the toolset', () => {
+  const REMOVED = ['getSearchQuerySpec', 'getQueryBuilderPrompt', 'findRecords']
+  const WITH_WHERE = [
+    'findOneRecord',
+    'findUniqRecord',
+    'findRelationships',
+    'findLabels',
+    'findProperties',
+    'exportRecords',
+    'bulkDeleteRecords'
+  ]
 
-  it('the SQL profile lists runSql and hides the SearchQuery read tools', async () => {
+  it('answers questions with runSql; the SearchQuery spec, prompt and findRecords are gone', async () => {
     const { tools } = await import('../tools.js')
-    const { toolsForProfile, SQL_PROFILE_HIDDEN } = await import('../profiles.js')
-    const names = toolsForProfile(tools, 'sql').map((tool) => tool.name)
+    const names = tools.map((tool) => tool.name)
     expect(names).toContain('runSql')
-    expect(names).toContain('getSchemaMarkdown')
-    expect(names).toContain('getSearchQuerySpec')
-    for (const hidden of SQL_PROFILE_HIDDEN) expect(names).not.toContain(hidden)
-    expect(toolsForProfile(tools, 'sql').some((tool) => 'outputSchema' in tool)).toBe(false)
-    expect(toolsForProfile(tools, 'classic')).toBe(tools)
+    expect(names).toContain('exportRecords')
+    for (const removed of REMOVED) expect(names).not.toContain(removed)
+    expect(JSON.stringify(tools.map(({ description, inputSchema }) => ({ description, inputSchema })))).not.toMatch(
+      /\b(getSearchQuerySpec|getQueryBuilderPrompt|findRecords)\b/
+    )
   })
 
-  it('runSql is a read tool that needs RushDB Cloud', async () => {
+  it('every tool that filters with where says the syntax itself', async () => {
+    const { tools } = await import('../tools.js')
+    for (const name of WITH_WHERE) {
+      const tool = tools.find((t) => t.name === name)!
+      expect(tool.description, name).toMatch(/where: \{ field: value \}.*\$contains/)
+    }
+  })
+
+  it('runSql is a read tool offered on RushDB Cloud and on a standalone engine', async () => {
     const { tools, DIRECT_ENGINE_TOOL_NAMES } = await import('../tools.js')
     const tool = tools.find((t) => t.name === 'runSql')!
     expect(tool.annotations.readOnlyHint).toBe(true)
     expect(tool.securitySchemes).toEqual([{ type: 'oauth2', scopes: ['records:read'] }])
-    expect(DIRECT_ENGINE_TOOL_NAMES.has('runSql')).toBe(false)
+    expect(DIRECT_ENGINE_TOOL_NAMES.has('runSql')).toBe(true)
   })
 })
 
 describe('token budget', () => {
   // ~4 characters per token. What a client loads before its first tool call:
-  // the listed tools (as sent in tools/list) and the server instructions.
+  // the tools as tools/list sends them (no output schemas) and the server instructions.
   const tokens = (text: string) => Math.ceil(text.length / 4)
 
-  it('keeps the SQL profile well under the classic one', async () => {
+  it('keeps the fixed context small', async () => {
     const { tools } = await import('../tools.js')
-    const { toolsForProfile } = await import('../profiles.js')
-    const { SQL_SYSTEM_PROMPT } = await import('../systemPromptSql.js')
     const { SYSTEM_PROMPT } = await import('../systemPrompt.js')
-    const sql = tokens(JSON.stringify(toolsForProfile(tools, 'sql'))) + tokens(SQL_SYSTEM_PROMPT)
-    const classic = tokens(JSON.stringify(tools)) + tokens(SYSTEM_PROMPT)
-    console.info(`fixed context: sql ~${sql} tokens, classic ~${classic} tokens`)
-    expect(tokens(SQL_SYSTEM_PROMPT)).toBeLessThan(1_000)
-    expect(sql).toBeLessThan(classic * 0.6)
+    const listed = tools.map(({ outputSchema: _outputSchema, ...tool }) => tool)
+    const fixed = tokens(JSON.stringify(listed)) + tokens(SYSTEM_PROMPT)
+    console.info(
+      `fixed context: ~${fixed} tokens (tools ~${tokens(JSON.stringify(listed))}, instructions ~${tokens(SYSTEM_PROMPT)}; ` +
+        `with output schemas ~${tokens(JSON.stringify(tools)) + tokens(SYSTEM_PROMPT)})`
+    )
+    expect(tokens(SYSTEM_PROMPT)).toBeLessThan(1_000)
+    expect(fixed).toBeLessThan(20_000)
   })
 })

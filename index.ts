@@ -34,7 +34,6 @@ import { findLabels } from './tools/findLabels.js'
 import { createRecord } from './tools/createRecord.js'
 import { updateRecord } from './tools/updateRecord.js'
 import { deleteRecord } from './tools/deleteRecord.js'
-import { findRecords } from './tools/findRecords.js'
 import { getRecord } from './tools/getRecord.js'
 import { attachRelation } from './tools/attachRelation.js'
 import { updateRelation, type RelationPropertyType } from './tools/updateRelation.js'
@@ -88,9 +87,6 @@ import { describeSqlError, runSql, runSqlText } from './tools/runSql.js'
 import { getSchema } from './tools/getSchema.js'
 import { getSchemaMarkdown, schemaMarkdownText } from './tools/getSchemaMarkdown.js'
 import SYSTEM_PROMPT from './systemPrompt.js'
-import SQL_SYSTEM_PROMPT from './systemPromptSql.js'
-import { parseToolProfile, resolveToolProfile, toolsForProfile, type ToolProfile } from './profiles.js'
-import { getSearchQuerySpec } from './tools/getSearchQuerySpec.js'
 import { checkDirectEngine, isDirectMode, requestContext, RequestContext } from './util/db.js'
 import { describeKnownError, formatCatalogWarnings, type CatalogCheckMode } from './util/catalog.js'
 import { fetchApiKeyScopes, resolveRequestContext, makeMcpAuthError } from './util/auth.js'
@@ -133,24 +129,19 @@ function getActiveScopes(): string[] {
   return requestContext.getStore()?.scopes ?? stdioScopes
 }
 
-// The stdio server's toolset, from RUSHDB_MCP_TOOLS; HTTP requests may pick their own with ?tools=.
-function getActiveToolProfile(): ToolProfile {
-  return resolveToolProfile({
-    requested: requestContext.getStore()?.toolProfile,
-    env: process.env.RUSHDB_MCP_TOOLS,
-    direct: isDirectMode()
-  })
-}
-
-// Counts tool calls per tool and profile; set by the HTTP server's metrics.
-let countToolCall: ((tool: string, profile: ToolProfile) => void) | undefined
+// Counts tool calls per tool; set by the HTTP server's metrics.
+let countToolCall: ((tool: string) => void) | undefined
 
 function getActiveSystemPrompt(): string {
-  if (getActiveToolProfile() === 'sql') return SQL_SYSTEM_PROMPT
   if (!isDirectMode()) return SYSTEM_PROMPT
   return `${SYSTEM_PROMPT}
 
 ## This server runs against a standalone RushDB engine
+
+The schema read here has no SQL guide: a label is a table ("Person", quoted as spelled) with __id and
+the quoted property names, and relationship type T is the table rushdb_edges.t (lowercase) with
+__source_id and __target_id. runSql needs the engine to run SQL (\`--languages\` must include sql, as the
+default set does); if it says SQL is not enabled, tell the user how to start the engine.
 
 Only the tools this server lists are available. The RushDB Cloud features are not: natural-language
 search (smartSearch), relationship-pattern suggestions, managed embeddings, and connections and
@@ -191,13 +182,15 @@ function createMcpServer(): Server {
     // records:write) don't see write tools at all.
     const scopes = getActiveScopes()
     return {
-      tools: toolsForProfile(tools, getActiveToolProfile())
+      // Output schemas are optional in MCP and about a third of the list's size;
+      // results still carry their structured content.
+      tools: tools
         .filter(
           (tool) =>
             isToolAllowedForScopes(tool, scopes) &&
             (!isDirectMode() || DIRECT_ENGINE_TOOL_NAMES.has(tool.name))
         )
-        .map((tool) =>
+        .map(({ outputSchema: _outputSchema, ...tool }) =>
           isDirectMode() && DIRECT_MODE_NOTES[tool.name] ?
             { ...tool, description: tool.description + DIRECT_MODE_NOTES[tool.name] }
           : tool
@@ -212,7 +205,7 @@ function createMcpServer(): Server {
         {
           name: 'rushdb.queryBuilder',
           description:
-            'RushDB Query Builder system prompt: guides the model to discover labels/properties first and construct validated SearchQuery objects before calling find-related tools.',
+            'RushDB system prompt: read the schema once with getSchemaMarkdown, then answer questions with one read-only SQL statement (runSql).',
           arguments: []
         }
       ]
@@ -226,7 +219,7 @@ function createMcpServer(): Server {
     }
     return {
       description:
-        'RushDB Query Builder system prompt to enable discovery-first, schema-safe SearchQuery construction before find-related tool calls.',
+        'RushDB system prompt: schema first, then one read-only SQL statement per question (runSql).',
       messages: [
         {
           role: 'user',
@@ -244,7 +237,7 @@ function createMcpServer(): Server {
     const args = request.params.arguments || {}
 
     const toolDefinition = tools.find((tool) => tool.name === toolName)
-    if (toolDefinition) countToolCall?.(toolName, getActiveToolProfile())
+    if (toolDefinition) countToolCall?.(toolName)
     if (isDirectMode() && !DIRECT_ENGINE_TOOL_NAMES.has(toolName)) {
       throw new McpError(
         ErrorCode.InvalidRequest,
@@ -262,14 +255,11 @@ function createMcpServer(): Server {
       const result = await (async () => {
         switch (toolName) {
           case 'getSchemaMarkdown': {
-            const dialect =
-              args.dialect === 'sql' || args.dialect === 'searchQuery' ? args.dialect
-              : getActiveToolProfile() === 'sql' ? 'sql'
-              : undefined
+            const dialect = args.dialect === 'searchQuery' ? 'searchQuery' : 'sql'
             const md = await getSchemaMarkdown({
               labels: args.labels as string[] | undefined,
               force: args.force as boolean | undefined,
-              ...(dialect ? { dialect } : {})
+              dialect
             })
             const markdown = schemaMarkdownText(md, args.labels as string[] | undefined)
             return toolResult({ markdown }, markdown)
@@ -324,34 +314,6 @@ function createMcpServer(): Server {
               transactionId: args.transactionId as string | undefined
             })
             return toolResult(deleteResult, deleteResult.message)
-
-          case 'findRecords':
-            const foundRecords = await findRecords({
-              labels: args.labels as string[] | undefined,
-              where: args.where as Record<string, any> | undefined,
-              limit: args.limit as number | undefined,
-              skip: args.skip as number | undefined,
-              orderBy: args.orderBy as Record<string, 'asc' | 'desc'> | undefined,
-              select: args.select as Record<string, any> | undefined,
-              aggregate: args.aggregate as
-                | Record<string, { fn: string; field?: string; alias?: string; where?: any }>
-                | undefined,
-              groupBy: args.groupBy as string[] | undefined,
-              check: args.check as CatalogCheckMode | undefined
-            })
-
-            const isAggregate = Boolean(args.select) || Boolean(args.aggregate) || Boolean(args.groupBy)
-            const isEmpty =
-              isAggregate ? false : (
-                Array.isArray((foundRecords as any)?.data) && (foundRecords as any).data.length === 0
-              )
-            // Catalog warnings go first: on an empty result they are usually the answer.
-            const recordsWarnings = formatCatalogWarnings(foundRecords.warnings ?? [])
-            const recordsText = isEmpty ? 'No matching records found.' : JSON.stringify(foundRecords, null, 2)
-            return toolResult(
-              foundRecords as Record<string, unknown>,
-              recordsWarnings ? `${recordsWarnings}\n\n${recordsText}` : recordsText
-            )
 
           case 'getRecord':
             const record = await getRecord({
@@ -514,14 +476,6 @@ function createMcpServer(): Server {
           case 'helpAddToClient':
             const helpAddToClientResult = await helpAddToClient()
             return toolResult(helpAddToClientResult, helpAddToClientResult.instructions)
-
-          case 'getQueryBuilderPrompt':
-            return toolResult({ prompt: getActiveSystemPrompt() }, getActiveSystemPrompt())
-
-          case 'getSearchQuerySpec': {
-            const spec = await getSearchQuerySpec({ section: args.section as string | number | undefined })
-            return toolResult(spec, spec.spec)
-          }
 
           case 'setRecord':
             const setResult = await setRecord({
@@ -976,7 +930,7 @@ function createMcpServer(): Server {
         let hint: string
         if (status === 400) {
           hint =
-            'Bad request (400): the query or payload is invalid. Check field names, operators, and required arguments. Call getSearchQuerySpec for the correct SearchQuery syntax.'
+            'Bad request (400): the query or payload is invalid. Check table, column and field names and the required arguments against getSchemaMarkdown.'
         } else if (status === 401) {
           hint = isDirectMode()
             ? 'Unauthorized (401): the engine rejected the token. Ask the user to verify RUSHDB_ENGINE_TOKEN for the engine at RUSHDB_ENGINE_URL.'
@@ -1028,11 +982,6 @@ A standalone RushDB engine
   RUSHDB_ENGINE_TOKEN   engine token
   RUSHDB_ENGINE_SCOPE   tenant on a multitenant engine (optional)
 
-Toolset
-  RUSHDB_MCP_TOOLS      sql (default): answer with SQL (getSchemaMarkdown, runSql);
-                        classic: every tool and SearchQuery-first instructions
-                        (the hosted server takes ?tools=classic on /mcp)
-
 Hosted HTTP mode
   MCP_TRANSPORT=http    serve Streamable HTTP with OAuth instead of stdio
   PORT                  HTTP port (default 3001)
@@ -1080,11 +1029,11 @@ if (mcpTransport === 'http') {
   })
   const toolCallsTotal = new client.Counter({
     name: 'rushdb_mcp_tool_calls_total',
-    help: 'MCP tool calls by tool and toolset profile',
-    labelNames: ['tool', 'profile'] as const,
+    help: 'MCP tool calls by tool',
+    labelNames: ['tool'] as const,
     registers: [register]
   })
-  countToolCall = (tool, profile) => toolCallsTotal.labels(tool, profile).inc()
+  countToolCall = (tool) => toolCallsTotal.labels(tool).inc()
   const httpRequestDuration = new client.Histogram({
     name: 'rushdb_mcp_http_request_duration_seconds',
     help: 'HTTP request duration in seconds',
@@ -1271,7 +1220,6 @@ if (mcpTransport === 'http') {
     let ctx: RequestContext
     try {
       ctx = await resolveRequestContext(bearer, projectId)
-      ctx.toolProfile = parseToolProfile(c.req.query('tools'))
     } catch (e) {
       c.header(
         'WWW-Authenticate',

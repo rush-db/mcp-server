@@ -139,27 +139,6 @@ exports[`tool security schemes > match the tools/list snapshot 1`] = `
         },
       ],
     },
-    "name": "findRecords",
-    "securitySchemes": [
-      {
-        "scopes": [
-          "records:read",
-        ],
-        "type": "oauth2",
-      },
-    ],
-  },
-  {
-    "_meta": {
-      "securitySchemes": [
-        {
-          "scopes": [
-            "records:read",
-          ],
-          "type": "oauth2",
-        },
-      ],
-    },
     "name": "getRecord",
     "securitySchemes": [
       {
@@ -476,48 +455,6 @@ exports[`tool security schemes > match the tools/list snapshot 1`] = `
       ],
     },
     "name": "helpAddToClient",
-    "securitySchemes": [
-      {
-        "scopes": [
-          "records:read",
-        ],
-        "type": "oauth2",
-      },
-    ],
-  },
-  {
-    "_meta": {
-      "securitySchemes": [
-        {
-          "scopes": [
-            "records:read",
-          ],
-          "type": "oauth2",
-        },
-      ],
-    },
-    "name": "getQueryBuilderPrompt",
-    "securitySchemes": [
-      {
-        "scopes": [
-          "records:read",
-        ],
-        "type": "oauth2",
-      },
-    ],
-  },
-  {
-    "_meta": {
-      "securitySchemes": [
-        {
-          "scopes": [
-            "records:read",
-          ],
-          "type": "oauth2",
-        },
-      ],
-    },
-    "name": "getSearchQuerySpec",
     "securitySchemes": [
       {
         "scopes": [
