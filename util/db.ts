@@ -104,6 +104,8 @@ export interface RequestContext {
   userId?: string
   scopes?: string[]
   projectId?: string
+  /** The toolset this request asked for with `?tools=` (see profiles.ts). */
+  toolProfile?: 'sql' | 'classic'
 }
 
 /**

@@ -29,6 +29,7 @@ TOOL MAP (exact names — never invent alternatives)
 - getSchemaSummary     → every label's properties with distinct counts, ranges, and the values of small fields in one read; shows how values are coded ("+" for positive).
 - resolveNames         → the real label/property behind a name not in the schema ("patients" → Patient). Use instead of guessing.
 - getJoinCandidates    → how labels reference each other (property names + exact value containment, with evidence) when relationships are missing.
+- runSql               → one read-only SQL SELECT over the project (labels are tables, relationship type T is rushdb_edges.t); getSchemaMarkdown({ dialect: 'sql' }) has the guide. Often shorter than building a SearchQuery.
 - findRecords          → primary read/query/list/search tool; execute SearchQuery (the only place select + groupBy are valid for metrics). Response: { data:[...], total:N }.
 - findRelationships    → inspect relationships; where filters relationship type/properties, source/target filter endpoint records. No select/groupBy.
 - exportRecords        → export matching records to CSV only when the user explicitly asks for export/download/CSV. Do not use it for normal read/list/search; use findRecords.

@@ -73,6 +73,7 @@ export type ToolName =
   | 'syncConnection'
   | 'listImports'
   | 'getImport'
+  | 'runSql'
 
 /**
  * The SDK methods each tool calls. A tool built on a RushDB Cloud method (the
@@ -136,7 +137,8 @@ export const TOOL_SDK_METHODS: Record<ToolName, string[]> = {
   getConnection: ['connections.get'],
   syncConnection: ['connections.sync'],
   listImports: ['imports.list'],
-  getImport: ['imports.get']
+  getImport: ['imports.get'],
+  runSql: ['ai.runSql']
 }
 
 /** Tools offered in direct mode (against a standalone engine). */
@@ -772,6 +774,18 @@ const outputSchemas = {
   textSearch: RECORDS_OUTPUT_SCHEMA,
   vectorSearch: RECORDS_OUTPUT_SCHEMA,
   semanticSearch: RECORDS_OUTPUT_SCHEMA,
+  runSql: {
+    type: 'object',
+    properties: {
+      columns: { type: 'array', items: { type: 'string' } },
+      rows: { type: 'array', items: { type: 'array' } },
+      skip: { type: 'number' },
+      hasMore: { type: 'boolean' },
+      warnings: { type: 'array', items: { type: 'object', additionalProperties: true } }
+    },
+    required: ['columns', 'rows', 'skip', 'hasMore'],
+    additionalProperties: false
+  },
   smartSearch: {
     type: 'object',
     properties: {
@@ -940,6 +954,12 @@ export const tools: Tool[] = (
           force: {
             type: 'boolean',
             description: 'Pass true to bypass the 1-hour schema cache and force a fresh recalculation.'
+          },
+          dialect: {
+            type: 'string',
+            enum: ['sql', 'searchQuery'],
+            description:
+              'sql (the default when runSql is listed) leads with how to query the project in SQL; searchQuery adds the property ids the SearchQuery tools use.'
           }
         },
         required: []
@@ -2421,6 +2441,28 @@ export const tools: Tool[] = (
         type: 'object',
         properties: { id: { type: 'string', description: 'Import run id.' } },
         required: ['id']
+      }
+    },
+    {
+      name: 'runSql',
+      title: 'Run SQL',
+      annotations: READ_ONLY,
+      securitySchemes: READ_SCHEMES,
+      description:
+        'Run one read-only SELECT (PostgreSQL dialect) over the project and return its rows as columns + rows. ' +
+        'Labels are tables ("Person"), properties are quoted columns plus __id, relationship type T is rushdb_edges.t ' +
+        '(join __source_id / __target_id to __id); getSchemaMarkdown lists the exact names and how to write the query. ' +
+        'Aggregate in SQL for counts and totals. hasMore: page on with skip. ' +
+        'An error names what to fix (unknown table or column with suggestions, a time or size limit): fix the statement and run it again. ' +
+        'Free on every plan.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sql: { type: 'string', description: 'One SELECT (or WITH … SELECT), no semicolon.' },
+          limit: { type: 'number', description: 'Rows to return, default 100, at most 1000.' },
+          skip: { type: 'number', description: 'Rows to skip, for the next page (default 0).' }
+        },
+        required: ['sql']
       }
     },
     {

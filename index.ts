@@ -84,9 +84,12 @@ import { textSearch } from './tools/textSearch.js'
 import type { VectorSearchParams } from '@rushdb/javascript-sdk'
 import { semanticSearch } from './tools/semanticSearch.js'
 import { smartSearch } from './tools/smartSearch.js'
+import { describeSqlError, runSql, runSqlText } from './tools/runSql.js'
 import { getSchema } from './tools/getSchema.js'
 import { getSchemaMarkdown, schemaMarkdownText } from './tools/getSchemaMarkdown.js'
 import SYSTEM_PROMPT from './systemPrompt.js'
+import SQL_SYSTEM_PROMPT from './systemPromptSql.js'
+import { parseToolProfile, resolveToolProfile, toolsForProfile, type ToolProfile } from './profiles.js'
 import { getSearchQuerySpec } from './tools/getSearchQuerySpec.js'
 import { checkDirectEngine, isDirectMode, requestContext, RequestContext } from './util/db.js'
 import { describeKnownError, formatCatalogWarnings, type CatalogCheckMode } from './util/catalog.js'
@@ -130,7 +133,20 @@ function getActiveScopes(): string[] {
   return requestContext.getStore()?.scopes ?? stdioScopes
 }
 
+// The stdio server's toolset, from RUSHDB_MCP_TOOLS; HTTP requests may pick their own with ?tools=.
+function getActiveToolProfile(): ToolProfile {
+  return resolveToolProfile({
+    requested: requestContext.getStore()?.toolProfile,
+    env: process.env.RUSHDB_MCP_TOOLS,
+    direct: isDirectMode()
+  })
+}
+
+// Counts tool calls per tool and profile; set by the HTTP server's metrics.
+let countToolCall: ((tool: string, profile: ToolProfile) => void) | undefined
+
 function getActiveSystemPrompt(): string {
+  if (getActiveToolProfile() === 'sql') return SQL_SYSTEM_PROMPT
   if (!isDirectMode()) return SYSTEM_PROMPT
   return `${SYSTEM_PROMPT}
 
@@ -175,7 +191,7 @@ function createMcpServer(): Server {
     // records:write) don't see write tools at all.
     const scopes = getActiveScopes()
     return {
-      tools: tools
+      tools: toolsForProfile(tools, getActiveToolProfile())
         .filter(
           (tool) =>
             isToolAllowedForScopes(tool, scopes) &&
@@ -228,6 +244,7 @@ function createMcpServer(): Server {
     const args = request.params.arguments || {}
 
     const toolDefinition = tools.find((tool) => tool.name === toolName)
+    if (toolDefinition) countToolCall?.(toolName, getActiveToolProfile())
     if (isDirectMode() && !DIRECT_ENGINE_TOOL_NAMES.has(toolName)) {
       throw new McpError(
         ErrorCode.InvalidRequest,
@@ -245,9 +262,14 @@ function createMcpServer(): Server {
       const result = await (async () => {
         switch (toolName) {
           case 'getSchemaMarkdown': {
+            const dialect =
+              args.dialect === 'sql' || args.dialect === 'searchQuery' ? args.dialect
+              : getActiveToolProfile() === 'sql' ? 'sql'
+              : undefined
             const md = await getSchemaMarkdown({
               labels: args.labels as string[] | undefined,
-              force: args.force as boolean | undefined
+              force: args.force as boolean | undefined,
+              ...(dialect ? { dialect } : {})
             })
             const markdown = schemaMarkdownText(md, args.labels as string[] | undefined)
             return toolResult({ markdown }, markdown)
@@ -857,6 +879,22 @@ function createMcpServer(): Server {
             )
           }
 
+          case 'runSql': {
+            try {
+              const sqlResult = await runSql({
+                sql: args.sql as string,
+                skip: args.skip as number | undefined,
+                limit: args.limit as number | undefined
+              })
+              return toolResult(sqlResult, runSqlText(sqlResult, formatCatalogWarnings(sqlResult.warnings ?? [])))
+            } catch (error) {
+              // A statement the server refused: say why so the agent can fix it.
+              const reason = describeBillingError(error) ?? describeSqlError(error)
+              if (reason) return toolError(reason)
+              throw error
+            }
+          }
+
           case 'smartSearch': {
             const searchResults = await smartSearch({
               prompt: args.prompt as string,
@@ -990,6 +1028,11 @@ A standalone RushDB engine
   RUSHDB_ENGINE_TOKEN   engine token
   RUSHDB_ENGINE_SCOPE   tenant on a multitenant engine (optional)
 
+Toolset
+  RUSHDB_MCP_TOOLS      sql (default): answer with SQL (getSchemaMarkdown, runSql);
+                        classic: every tool and SearchQuery-first instructions
+                        (the hosted server takes ?tools=classic on /mcp)
+
 Hosted HTTP mode
   MCP_TRANSPORT=http    serve Streamable HTTP with OAuth instead of stdio
   PORT                  HTTP port (default 3001)
@@ -1035,6 +1078,13 @@ if (mcpTransport === 'http') {
     labelNames: ['status'],
     registers: [register]
   })
+  const toolCallsTotal = new client.Counter({
+    name: 'rushdb_mcp_tool_calls_total',
+    help: 'MCP tool calls by tool and toolset profile',
+    labelNames: ['tool', 'profile'] as const,
+    registers: [register]
+  })
+  countToolCall = (tool, profile) => toolCallsTotal.labels(tool, profile).inc()
   const httpRequestDuration = new client.Histogram({
     name: 'rushdb_mcp_http_request_duration_seconds',
     help: 'HTTP request duration in seconds',
@@ -1221,6 +1271,7 @@ if (mcpTransport === 'http') {
     let ctx: RequestContext
     try {
       ctx = await resolveRequestContext(bearer, projectId)
+      ctx.toolProfile = parseToolProfile(c.req.query('tools'))
     } catch (e) {
       c.header(
         'WWW-Authenticate',

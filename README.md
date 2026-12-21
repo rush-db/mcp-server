@@ -119,17 +119,35 @@ The agent calls `createRecord` to store a structured memory. Later:
 
 > "What auth decisions have we made?"
 
-The agent calls `getSchemaMarkdown` to learn what is stored, then `findRecords`, `textSearch` or `vectorSearch`.
+The agent calls `getSchemaMarkdown` to learn what is stored, then answers with one SQL statement (`runSql`), or with `textSearch` / `vectorSearch` for meaning-based questions.
 
 > "Show me everything related to our auth system."
 
-The agent calls `findRelationships` and `findRecords` with relationship filters to traverse the graph of connected records.
+The agent joins the relationship tables in SQL (`rushdb_edges.<type>`) to traverse the graph of connected records.
+
+---
+
+## Answering questions with SQL (default)
+
+By default the server gives the agent the shortest path to an answer: `getSchemaMarkdown` returns the schema
+together with how to query it in SQL (labels are tables, properties are columns, relationship type `T` is the table
+`rushdb_edges.t`, plus the project's certified metrics and filters), and `runSql` runs one read-only `SELECT` and
+returns its rows. No query language to learn first, and about half the tool-list context of the full toolset.
+
+- `runSql` is read-only (the engine refuses anything but a `SELECT`), bounded by a time limit and scan and size caps,
+  and free on every plan. A refused statement comes back with the reason and what to change (an unknown column with
+  suggestions, a time limit), so the agent fixes it and runs it again.
+- The SearchQuery read tools (`findRecords`, `findRelationships`, `findLabels`, `findProperties`, `propertyValues`,
+  `getSchema`, `findOneRecord`, `findUniqRecord`) are not listed in this mode but stay callable by name.
+- For every tool and the SearchQuery-first instructions, use the classic toolset: `?tools=classic` on the remote URL
+  (`https://mcp.rushdb.com/mcp?tools=classic`), or `RUSHDB_MCP_TOOLS=classic` locally. Direct mode (a standalone
+  engine) always uses the classic toolset.
 
 ---
 
 ## Available tools
 
-57 tools, named exactly as below. In direct mode the twelve RushDB Cloud tools are not listed. The full reference, with
+58 tools, named exactly as below (the default SQL toolset lists 48 of them, see above). In direct mode the thirteen RushDB Cloud tools are not listed. The full reference, with
 inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](https://docs.rushdb.com/3.x/learn/reference/mcp/tools).
 
 ### Discovery and properties
@@ -205,6 +223,7 @@ inputs and safety levels, is at [docs.rushdb.com/3.x/learn/reference/mcp/tools](
 
 | Tool | What it does |
 | --- | --- |
+| `runSql` | Run one read-only SQL `SELECT` over the project and return its rows (free) |
 | `smartSearch` | Turn a natural-language request into SQL and run it (uses AI credits, about 1 per question) |
 | `listRelationshipPatterns` | List inferred relationship patterns and analysis status |
 | `analyzeRelationshipPatterns` | Queue schema analysis for relationship suggestions (uses AI credits) |
@@ -258,6 +277,7 @@ These apply to local (API key) mode. Remote OAuth connections do not use environ
 | ---------------- | -------- | ------------------------------------------------------- |
 | `RUSHDB_API_KEY` | yes      | Your RushDB API key                                     |
 | `RUSHDB_API_URL` | no       | API base URL (default: `https://api.rushdb.com/api/v1`) |
+| `RUSHDB_MCP_TOOLS` | no     | `sql` (default) or `classic` (every tool, SearchQuery-first instructions) |
 
 For standalone direct mode, use these instead:
 

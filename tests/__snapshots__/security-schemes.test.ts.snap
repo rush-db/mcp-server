@@ -1189,6 +1189,27 @@ exports[`tool security schemes > match the tools/list snapshot 1`] = `
         },
       ],
     },
+    "name": "runSql",
+    "securitySchemes": [
+      {
+        "scopes": [
+          "records:read",
+        ],
+        "type": "oauth2",
+      },
+    ],
+  },
+  {
+    "_meta": {
+      "securitySchemes": [
+        {
+          "scopes": [
+            "records:read",
+          ],
+          "type": "oauth2",
+        },
+      ],
+    },
     "name": "smartSearch",
     "securitySchemes": [
       {
